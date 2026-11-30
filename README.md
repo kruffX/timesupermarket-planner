@@ -6,7 +6,7 @@
 
 ![规划器在游戏实际的 2 店 3 口碑地图上求解，无宝石布局覆盖了各品类的单客目标。](docs/planner-demo.png)
 
-*2 店 3 口碑的实际游戏地图。截图为规划器使用默认需求、无宝石运行后得到的布局。*
+*2 店 3 口碑的实际游戏地图。规划器使用默认需求、无宝石和本地已保存的候选路线，在 12 秒内找到升级费用为 4,910,444 金币的可行布局。首次导入使用自动生成的起始路线，限时求解结果可能不同。*
 
 ## 功能
 
@@ -20,14 +20,14 @@
 
 ## 快速开始
 
-准备 Python 3.12。从仓库根目录运行下面的命令。随仓库提供的 [Settings.zip](data/Settings.zip) 来自《时光超市》1.0.15 的游戏安装目录，包含生成地图和需求用到的 24 个配置文件。导入器直接读取 ZIP，无需解压。
+准备 Python 3。已在 Python 3.9 和 3.12 上验证。从仓库根目录运行下面的命令。随仓库提供的 [Settings.zip](data/Settings.zip) 来自《时光超市》1.0.15 的游戏安装目录，包含生成地图和需求用到的 24 个配置文件。导入器直接读取 ZIP，无需解压。
 
 ```bash
-python3.12 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python import_settings.py data/Settings.zip
-python server.py
+python3 -m pip install -r requirements.txt
+python3 import_settings.py data/Settings.zip
+python3 server.py
 ```
 
 如果想使用自己的游戏版本，在 Steam 库里右键《时光超市》，依次选「管理」和「浏览本地文件」。把打开的游戏安装目录或里面的 `Settings` 文件夹传给导入器即可。也可解压随附的 ZIP，再传入解压出来的 `Settings` 文件夹。三种输入形式（安装目录、配置目录、ZIP）均已用 1.0.15 的数据验证。
@@ -82,9 +82,9 @@ UserData/Current/Normal/scene_4/layout/layout_2.json
 导入本地数据并安装依赖后运行。
 
 ```bash
-python -m unittest discover -v
-PYTHONPATH=. python verification/verify_solver.py
-python verification/benchmark.py --map 4-5 --seconds 12
+python3 -m unittest discover -v
+PYTHONPATH=. python3 verification/verify_solver.py
+python3 verification/benchmark.py --map 4-5 --seconds 12
 ```
 
 浏览器流程的依赖和运行方式见[验证报告](verification/REPORT.md#复现)。
