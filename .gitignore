@@ -10,6 +10,7 @@ node_modules/
 /verification/
 
 # Local game inputs and generated data
+/data/local/
 maps.json
 demand_estimates.csv
 demand_simulation.csv

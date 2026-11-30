@@ -1,11 +1,11 @@
 import json
 import unittest
-from pathlib import Path
 
-from game_demand import peak_demands
+from src.game_demand import peak_demands
+from src.paths import maps_path
 
 
-D = json.loads(Path(__file__).with_name('maps.json').read_text())
+D = json.loads(maps_path().read_text(encoding='utf-8'))
 
 
 class GameDemandTests(unittest.TestCase):

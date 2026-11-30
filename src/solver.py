@@ -6,7 +6,7 @@ from fractions import Fraction
 from itertools import accumulate
 from math import ceil, lcm
 import time
-from shelf_gems import NO_GEMS
+from .shelf_gems import NO_GEMS
 
 NAMES=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器']
 SIZES=['1x1']*3+['1x2']*5+['2x2']

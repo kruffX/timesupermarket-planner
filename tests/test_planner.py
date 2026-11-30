@@ -1,9 +1,9 @@
 import json, unittest, threading, importlib.util
-from pathlib import Path
 from unittest.mock import patch
-from solver import graph,bfs,contacts,validate_result,solve_joint,shelf_upgrade_costs
-from game_export import export_game
-D=json.loads(Path(__file__).with_name('maps.json').read_text());SALES=[r['sell'] for r in D['shelfLevels']]
+from src.game_export import export_game
+from src.paths import maps_path
+from src.solver import graph,bfs,contacts,validate_result,solve_joint,shelf_upgrade_costs
+D=json.loads(maps_path().read_text(encoding='utf-8'));SALES=[r['sell'] for r in D['shelfLevels']]
 UPGRADE_GOLD = shelf_upgrade_costs(D['shelfLevels'])
 class Tests(unittest.TestCase):
     def test_maps_and_demand(self):
@@ -61,7 +61,7 @@ class Tests(unittest.TestCase):
         grid = [[2, 0, 3], [0, 0, 0]]
         longer_route = [0, 3, 4, 5, 2]
         reports = []
-        with patch('solver.detour_route', return_value=longer_route):
+        with patch('src.solver.detour_route', return_value=longer_route):
             status, result = solve_joint(grid, [20] + [0] * 8, SALES, 60, 6, 1,
                                          reports.append, threading.Event(), lambda solver: None,
                                          longer_route, upgrade_gold=UPGRADE_GOLD)

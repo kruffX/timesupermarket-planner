@@ -2,14 +2,14 @@ import json
 import threading
 import unittest
 from importlib.util import find_spec
-from pathlib import Path
 
-from game_export import export_game
-from shelf_gems import resolve_gems
-from solver import contacts, shelf_upgrade_costs, solve_joint
+from src.game_export import export_game
+from src.paths import maps_path
+from src.shelf_gems import resolve_gems
+from src.solver import contacts, shelf_upgrade_costs, solve_joint
 
 
-DATA = json.loads(Path(__file__).with_name('maps.json').read_text())
+DATA = json.loads(maps_path().read_text(encoding='utf-8'))
 CATALOG = DATA['gems']
 SALES = [entry['sell'] for entry in DATA['shelfLevels']]
 STOCKS = [entry['capacity'] for entry in DATA['shelfLevels']]

@@ -34,7 +34,7 @@ python3 server.py
 
 如果想使用自己的游戏版本，在 Steam 库里右键《时光超市》，依次选「管理」和「浏览本地文件」。把打开的游戏安装目录或里面的 `Settings` 文件夹传给导入器即可。也可解压随附的 ZIP，再传入解压出来的 `Settings` 文件夹。三种输入形式（安装目录、配置目录、ZIP）均已用 1.0.15 的数据验证。
 
-导入一次后，日常使用只需启动服务，再打开 [本地工作台](http://127.0.0.1:8765/)。求解可离线运行。已在 macOS arm64 和 Chrome 验证。安装路径含空格时保留命令里的引号。
+生成的地图和表格存放在 `data/local/`。导入一次后，日常使用只需启动服务，再打开 [本地工作台](http://127.0.0.1:8765/)。求解可离线运行。已在 macOS arm64 和 Chrome 验证。安装路径含空格时保留命令里的引号。
 
 1. 选店铺与口碑，核对每品类的单客需求。
 2. 设货架等级上限，按需要选择宝石，点击「开始求解」。
@@ -72,12 +72,15 @@ UserData/Current/Normal/scene_4/layout/layout_2.json
 
 ## 开发和验证
 
-| 模块 | 职责 |
+| 目录 | 内容 |
 | --- | --- |
-| `import_settings.py`、`game_demand.py` | 从本地配置重建地图与需求 |
-| `solver.py`、`shelf_gems.py` | CP-SAT 布局模型、剪枝及宝石供给 |
-| `server.py`、`game_export.py` | 本地求解任务与游戏预设 |
-| `app.js`、`core.js`、`layout_file.js` | 中文编辑器、网格计算和布局读回 |
+| `src/` | 配置导入器、本地服务、CP-SAT 求解器和游戏预设导出 |
+| `src/web/` | 中文编辑器的 HTML 和 JavaScript |
+| `tests/` | 需求、宝石、布局求解和导出测试 |
+| `data/` | 随附的 `Settings.zip`，以及本地生成的数据目录 |
+| `docs/` | 文档图片 |
+
+根目录的 `import_settings.py` 和 `server.py` 分别是导入配置和启动服务的入口。
 
 导入本地数据并安装依赖后运行。
 

@@ -1,8 +1,8 @@
 """Convert a validated editor layout to the game's scene preset format."""
 import time
 
-from shelf_gems import NO_GEMS, resolve_gems
-from solver import bfs, graph, layout_occupancy
+from .shelf_gems import NO_GEMS, resolve_gems
+from .solver import bfs, graph, layout_occupancy
 
 GAME_DIRECTIONS = (1, 2, 3, 0)
 BARRIER_TEMPLATE = 20030
