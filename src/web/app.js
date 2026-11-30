@@ -182,7 +182,7 @@ function rotate(){if(running)return;if(selected){let a={...selected,dir:(selecte
 function locate(e){let r=canvas.getBoundingClientRect(),c=Math.floor((e.clientX-r.left)/zoom)+bounds.c0,y=Math.floor((e.clientY-r.top)/zoom)+bounds.r0;if(c<bounds.c0||c>bounds.c1||y<bounds.r0||y>bounds.r1)return -1;return y*g.W+c;}
 canvas.onclick=e=>edit(locate(e));canvas.oncontextmenu=e=>{e.preventDefault();edit(locate(e),true);};canvas.onmousemove=e=>{let i=locate(e);if(i!==hover){hover=i;$('coord').textContent=i<0?'坐标 —':`行 ${Math.floor(i/g.W)+1} · 列 ${i%g.W+1}`;draw();}};canvas.onmouseleave=()=>{hover=-1;draw();};
 function configuration(){return {shop,level,demands:weights.slice(),gems:{...gemSelection},confirmed:true,maxLevel:Math.max(10,Math.min(60,Math.floor((+$('maxLevel').value||60)/10)*10)),seconds:Math.max(1,Math.min(86400,Number($('seconds').value)||60)),workers:Math.max(1,Math.min(32,Math.floor(+$('workers').value||4)))};}
-function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['save','load','png','csv','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
+function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['save','load','png','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
 function applyResult(res) {
   const proposedPath = bfs(g, g.s, g.t, blockedCells(res.shelves, res.blocks), true);
   if (!proposedPath || proposedPath.length !== res.path.length ||
@@ -367,7 +367,7 @@ $('file').onchange = async () => {
     $('file').value = '';
   }
 };
-$('png').onclick=()=>{hover=-1;draw();let a=document.createElement('a');a.href=canvas.toDataURL('image/png');a.download=filePrefix()+'.png';a.click();};$('csv').onclick=()=>{let p=new Set(path),rows=grid.map((r,y)=>r.map((v,x)=>v===1?-1:p.has(y*g.W+x)?1:0).join(','));download(rows.join('\n')+'\n',filePrefix()+'_path.csv','text/csv');};
+$('png').onclick=()=>{hover=-1;draw();let a=document.createElement('a');a.href=canvas.toDataURL('image/png');a.download=filePrefix()+'.png';a.click();};
 $('maxLevel').onchange = () => clearStatus('等级上限已修改，需要重新求解。');
 $('applyDemandScale').onclick = () => {
   const scale = $('demandScale').valueAsNumber;
