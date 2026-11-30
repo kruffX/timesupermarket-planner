@@ -24,6 +24,8 @@ UserData/
 /reference/
 /archives/
 *.zip
+# Bundled inputs for the quick start.
+!/data/Settings.zip
 *.rar
 *.dll
 *.pdb

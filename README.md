@@ -4,9 +4,9 @@
 
 [快速开始](#快速开始) · [功能](#功能) · [在游戏中应用](#在游戏中应用) · [实玩验证](#实玩验证) · [反馈和后续方向](#反馈和后续方向)
 
-![规划器界面。左侧设置单客需求，中间显示顾客路线和货架，右侧显示升级金币及各品类等级件数。](docs/planner-demo.png)
+![规划器在游戏实际的 2 店 3 口碑地图上求解，无宝石布局覆盖了各品类的单客目标。](docs/planner-demo.png)
 
-*截图使用合成地图和测试数据，实际地图由玩家的游戏配置生成。*
+*2 店 3 口碑的实际游戏地图。截图为规划器使用默认需求、无宝石运行后得到的布局。*
 
 ## 功能
 
@@ -20,15 +20,17 @@
 
 ## 快速开始
 
-准备 Python 3.12 和自己的游戏配置。可将游戏安装目录、其中的 `Settings` 目录或已有的 `Settings.zip` 传给导入器。示例命令从仓库根目录运行。
+准备 Python 3.12。从仓库根目录运行下面的命令。随仓库提供的 [Settings.zip](data/Settings.zip) 来自《时光超市》1.0.15 的游戏安装目录，包含生成地图和需求用到的 24 个配置文件。导入器直接读取 ZIP，无需解压。
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python import_settings.py "/path/to/Settings"
+python import_settings.py data/Settings.zip
 python server.py
 ```
+
+如果想使用自己的游戏版本，在 Steam 库里右键《时光超市》，依次选「管理」和「浏览本地文件」。把打开的游戏安装目录或里面的 `Settings` 文件夹传给导入器即可。也可解压随附的 ZIP，再传入解压出来的 `Settings` 文件夹。三种输入形式（安装目录、配置目录、ZIP）均已用 1.0.15 的数据验证。
 
 导入一次后，日常使用只需启动服务，再打开 [本地工作台](http://127.0.0.1:8765/)。求解可离线运行。已在 macOS arm64 和 Chrome 验证。安装路径含空格时保留命令里的引号。
 
@@ -87,7 +89,7 @@ python verification/benchmark.py --map 4-5 --seconds 12
 
 浏览器流程的依赖和运行方式见[验证报告](verification/REPORT.md#复现)。
 
-仓库包含源码、测试、文档和合成示例截图。游戏配置、导入后的地图与表格、存档、Mod 和用户导出保留在本地。游戏预设开发参考了社区项目 [TimeSupermarket-MaxDetour](https://github.com/DZeroK233/TimeSupermarket-MaxDetour)。
+仓库包含源码、测试、文档、工作台截图和快速开始所用的精简配置压缩包。完整游戏文件、导入后的地图与表格、存档、Mod 和用户导出保留在本地。游戏预设开发参考了社区项目 [TimeSupermarket-MaxDetour](https://github.com/DZeroK233/TimeSupermarket-MaxDetour)。
 
 ## 开发声明
 
