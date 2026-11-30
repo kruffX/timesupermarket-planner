@@ -20,6 +20,18 @@ class Tests(unittest.TestCase):
         blocks=sorted(set(floor)-p-{i});self.assertEqual(contacts(H,W,a,p),1)
         faces,cap=validate_result(g,path,[a],blocks,[30]+[0]*8,SALES,60);self.assertEqual(cap[0],30)
         out=export_game(D,1,1,[a],blocks,{'slot':2});self.assertEqual(out['doodadLayoutDataList'][0]['nLevel'],20);self.assertEqual(out['doodadLayoutDataList'][0]['nGemID_MultiFacet'],0)
+
+    def test_game_preset_slot_range(self):
+        data = {'maps': {'1-1': [[2, 3], [0, 0]]}, 'coords': {'1-1': {'x': 60, 'y': 60}}}
+        shelf = {'i': 2, 'w': 1, 'h': 1, 'k': '1x1', 'cat': 0, 'lv': 10, 'dir': 0}
+        for slot in range(5):
+            with self.subTest(slot=slot):
+                self.assertEqual(export_game(data, 1, 1, [shelf], [], {'slot': slot})['nSlotIndex'], slot)
+        self.assertEqual(export_game(data, 1, 1, [shelf], [], {})['nSlotIndex'], 2)
+        for slot in (-1, 5, 2.5):
+            with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, '0–4'):
+                export_game(data, 1, 1, [shelf], [], {'slot': slot})
+
     @unittest.skipUnless(importlib.util.find_spec('ortools'),'OR-Tools not installed')
     def test_joint(self):
         g=[[2,0,3],[0,0,0]]

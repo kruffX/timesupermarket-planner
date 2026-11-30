@@ -6,6 +6,7 @@ from .solver import bfs, graph, layout_occupancy
 
 GAME_DIRECTIONS = (1, 2, 3, 0)
 BARRIER_TEMPLATE = 20030
+PRESET_SLOT_COUNT = 5
 CELL_ORDER = {
     (1, 1): ((0, 0),),
     (2, 1): ((0, 1), (0, 0)),
@@ -34,8 +35,8 @@ def export_game(data, shop, level, items, blocks, config):
     if not isinstance(config, dict):
         raise ValueError('预设配置无效')
     slot = config.get('slot', 2)
-    if type(slot) is not int or not 0 <= slot <= 5:
-        raise ValueError('槽位索引须为 0–5 的整数')
+    if type(slot) is not int or not 0 <= slot < PRESET_SLOT_COUNT:
+        raise ValueError(f'槽位索引须为 0–{PRESET_SLOT_COUNT - 1} 的整数')
 
     key = f'{shop}-{level}'
     grid = data['maps'][key]
