@@ -1,0 +1,38 @@
+# Python and local test environments
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+.DS_Store
+.env
+.env.*
+
+# Local game inputs and generated data
+maps.json
+demand_estimates.csv
+demand_simulation.csv
+shelf_levels.csv
+.maps-*.tmp
+Settings/
+Normal/
+UserData/
+*.db
+*.db-wal
+*.db-shm
+/source_data/
+/reference/
+/archives/
+*.zip
+*.rar
+*.dll
+*.pdb
+*.exe
+*.tab
+*.ini
+
+# User layouts and generated exports
+shop_*_level_*.json
+shop_*_level_*.csv
+shop_*_level_*.png
+layout_*.json

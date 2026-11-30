@@ -1,0 +1,230 @@
+"""Serve the planner and its cancellable CP-SAT jobs on the loopback interface."""
+import argparse
+import importlib.util
+import json
+import threading
+import time
+import traceback
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from game_export import export_game
+from shelf_gems import resolve_gems
+from solver import LEVELS, graph, shelf_upgrade_costs, solve_joint
+
+ROOT = Path(__file__).resolve().parent
+JSON_TYPE = 'application/json; charset=utf-8'
+
+
+class PlannerServer(ThreadingHTTPServer):
+    def __init__(self, root, port):
+        maps = root / 'maps.json'
+        if not maps.is_file():
+            raise ValueError('请先运行 python import_settings.py <Settings 目录或 ZIP>，生成本地地图数据。')
+        self.data = json.loads(maps.read_text(encoding='utf-8'))
+        self.sales = [row['sell'] for row in self.data['shelfLevels']]
+        self.stocks = [row['capacity'] for row in self.data['shelfLevels']]
+        self.upgrade_gold = shelf_upgrade_costs(self.data['shelfLevels'])
+        self.data['upgradeGold'] = self.upgrade_gold
+        payload = json.dumps(self.data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
+        self.html = (root / 'index.template.html').read_text(encoding='utf-8').replace('__DATA__', payload, 1)
+        self.scripts = {f'/{name}': (root / name).read_text(encoding='utf-8')
+                        for name in ('core.js', 'layout_file.js', 'app.js')}
+        self.jobs = {}
+        self.lock = threading.Lock()
+        super().__init__(('127.0.0.1', port), Handler)
+        self.hosts = {f'127.0.0.1:{self.server_port}', f'localhost:{self.server_port}'}
+        if self.server_port == 80:
+            self.hosts.update({'127.0.0.1', 'localhost'})
+
+    def start_job(self, request):
+        key = f"{int(request['shop'])}-{int(request['level'])}"
+        grid = self.data['maps'][key]
+        demands = request['demands']
+        max_level = int(request.get('maxLevel', 60))
+        seconds = float(request.get('seconds', 60))
+        workers = int(request.get('workers', 4))
+        if request.get('confirmed') is not True:
+            raise ValueError('请先确认各品类的单客设计需求')
+        if (not isinstance(demands, list) or len(demands) != 9
+                or any(type(value) is not int or not 0 <= value <= 10_000_000 for value in demands)
+                or not any(demands) or max_level not in LEVELS
+                or not 1 <= seconds <= 86400 or not 1 <= workers <= 32):
+            raise ValueError('需求、等级上限、时限或线程数非法')
+
+        gems = resolve_gems(self.data.get('gems', {}), request.get('gems'))
+        walkable = len(graph(grid)[3])
+        max_sale = max(self.sales[lv - 1] for lv in LEVELS if lv <= max_level) + gems.sell_bonus
+        required = sum((goal + max_sale - 1) // max_sale for goal in demands)
+        upper = gems.contact_upper_bound(walkable)
+        if required > upper:
+            raise ValueError(f'当前目标和等级上限超出模型能力：至少需 {required} 个接触面，'
+                             f'几何理论上限 {upper}。可调低整体倍率或个别品类目标。')
+
+        job_id = uuid.uuid4().hex
+        job = dict(status='RUNNING', done=False, result=None, error=None, stop=threading.Event(), solver=None)
+        with self.lock:
+            if any(not job['done'] for job in self.jobs.values()):
+                return None
+            for old_id in list(self.jobs)[:-10]:
+                del self.jobs[old_id]
+            self.jobs[job_id] = job
+        threading.Thread(target=self.run_job, daemon=True,
+                         args=(job, grid, demands, max_level, seconds, workers,
+                               self.data.get('seeds', {}).get(key), gems)).start()
+        return job_id
+
+    def run_job(self, job, grid, demands, max_level, seconds, workers, seed, gems):
+        def report(result):
+            with self.lock:
+                job['result'] = result
+
+        def register(solver):
+            with self.lock:
+                job['solver'] = solver
+
+        try:
+            status, result = solve_joint(
+                grid, demands, self.sales, max_level, seconds, workers, report, job['stop'], register, seed,
+                upgrade_gold=self.upgrade_gold, gems=gems, stocks=self.stocks,
+            )
+            with self.lock:
+                job.update(status=status, result=result or job['result'], done=True, solver=None)
+        except Exception as error:
+            traceback.print_exc()
+            with self.lock:
+                job.update(status='ERROR', error=str(error), done=True, solver=None)
+
+    def stop_job(self, job_id):
+        with self.lock:
+            job = self.jobs.get(job_id)
+            interrupt = job and not job['done'] and not job['stop'].is_set()
+            if interrupt:
+                job['stop'].set()
+        if interrupt:
+            threading.Thread(target=self.interrupt_search, args=(job,), daemon=True).start()
+        return job is not None
+
+    def interrupt_search(self, job):
+        # CP-SAT can ignore a stop requested just before its worker starts.
+        while True:
+            with self.lock:
+                if job['done']:
+                    return
+                solver = job['solver']
+            if solver is not None:
+                solver.StopSearch()
+            time.sleep(0.025)
+
+    def job_snapshot(self, job_id):
+        with self.lock:
+            job = self.jobs.get(job_id)
+            return {key: value for key, value in job.items() if key not in ('stop', 'solver')} if job else None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_body(self, status, body, content_type):
+        encoded = body.encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(encoded)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def send_json(self, status, data):
+        self.send_body(status, json.dumps(data, ensure_ascii=False), JSON_TYPE)
+
+    def allow_request(self):
+        host = self.headers.get('Host')
+        origin = self.headers.get('Origin')
+        if host not in self.server.hosts or (origin is not None and origin != f'http://{host}'):
+            self.send_json(403, {'error': '只允许本地工作台访问'})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self.allow_request():
+            return
+        route = urlsplit(self.path).path
+        if route == '/':
+            self.send_body(200, self.server.html, 'text/html; charset=utf-8')
+        elif route in self.server.scripts:
+            self.send_body(200, self.server.scripts[route], 'text/javascript; charset=utf-8')
+        elif route == '/api/health':
+            self.send_json(200, {'ortools': importlib.util.find_spec('ortools') is not None})
+        elif route.startswith('/api/job/'):
+            result = self.server.job_snapshot(route.removeprefix('/api/job/'))
+            self.send_json(200, result) if result else self.send_json(404, {'error': '任务不存在'})
+        else:
+            self.send_json(404, {'error': 'not found'})
+
+    def read_json(self):
+        if self.headers.get_content_type() != 'application/json':
+            raise ValueError('请求须为 JSON')
+        size = int(self.headers.get('Content-Length', '0'))
+        if not 0 < size <= 2_000_000:
+            raise ValueError('请求大小无效')
+        data = json.loads(self.rfile.read(size))
+        if not isinstance(data, dict):
+            raise ValueError('请求须为 JSON 对象')
+        return data
+
+    def do_POST(self):
+        if not self.allow_request():
+            return
+        try:
+            route = urlsplit(self.path).path
+            if route not in ('/api/export', '/api/stop', '/api/solve'):
+                self.send_json(404, {'error': 'not found'})
+                return
+            data = self.read_json()
+            if route == '/api/export':
+                preset = export_game(self.server.data, int(data['shop']), int(data['level']),
+                                     data['items'], data['blocks'], data['config'])
+                self.send_json(200, preset)
+            elif route == '/api/stop':
+                self.send_json(200, {'ok': self.server.stop_job(data['id'])})
+            elif importlib.util.find_spec('ortools') is None:
+                self.send_json(503, {'error': '未安装 OR-Tools，请执行 python -m pip install -r requirements.txt'})
+            else:
+                job_id = self.server.start_job(data)
+                if job_id is None:
+                    self.send_json(409, {'error': '已有求解任务，请先停止'})
+                else:
+                    self.send_json(200, {'id': job_id})
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
+            self.send_json(400, {'error': str(error)})
+        except Exception:
+            traceback.print_exc()
+            self.send_json(500, {'error': '服务处理请求时出错。'})
+
+    def log_message(self, *_):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--no-browser', action='store_true')
+    args = parser.parse_args()
+    try:
+        server = PlannerServer(ROOT, args.port)
+    except (OSError, ValueError, OverflowError) as error:
+        parser.exit(1, f'{error}\n')
+    with server:
+        url = f'http://127.0.0.1:{server.server_port}/'
+        print('时光超市布局规划器', url, flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == '__main__':
+    main()

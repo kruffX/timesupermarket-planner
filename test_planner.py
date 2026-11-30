@@ -1,0 +1,86 @@
+import json, unittest, threading, importlib.util
+from pathlib import Path
+from unittest.mock import patch
+from solver import graph,bfs,contacts,validate_result,solve_joint,shelf_upgrade_costs
+from game_export import export_game
+D=json.loads(Path(__file__).with_name('maps.json').read_text());SALES=[r['sell'] for r in D['shelfLevels']]
+UPGRADE_GOLD = shelf_upgrade_costs(D['shelfLevels'])
+class Tests(unittest.TestCase):
+    def test_maps_and_demand(self):
+        self.assertEqual(len(D['maps']),91);self.assertEqual(len(D['demand']),91)
+        for key,g in D['maps'].items():
+            _,_,_,_,adj,s,t=graph(g);self.assertTrue(bfs(adj,s,t));self.assertEqual(len(D['demand'][key]['estimated']),9)
+        self.assertEqual(D['demand']['2-3']['estimated'],[0,300,250,150,0,0,0,0,0])
+        self.assertEqual(D['demand']['7-13']['fractional'],['电子','奢侈','服装','电器'])
+    def test_real_level_table(self):
+        self.assertEqual(len(SALES),60);self.assertEqual([SALES[x-1] for x in (1,10,11,20,30,60)],[1,10,12,30,60,230])
+    def test_contact_export(self):
+        g=D['maps']['1-1'];H,W,flat,floor,adj,s,t=graph(g);path=bfs(adj,s,t);p=set(path)
+        i=next(i for i in floor if flat[i]==0 and i not in p and any(v in p for v in adj[i]));v=next(v for v in adj[i] if v in p);d={-W:0,1:1,W:2,-1:3}[v-i];a=dict(i=i,w=1,h=1,k='1x1',cat=0,dir=d,lv=20)
+        blocks=sorted(set(floor)-p-{i});self.assertEqual(contacts(H,W,a,p),1)
+        faces,cap=validate_result(g,path,[a],blocks,[30]+[0]*8,SALES,60);self.assertEqual(cap[0],30)
+        out=export_game(D,1,1,[a],blocks,{'slot':2});self.assertEqual(out['doodadLayoutDataList'][0]['nLevel'],20);self.assertEqual(out['doodadLayoutDataList'][0]['nGemID_MultiFacet'],0)
+    @unittest.skipUnless(importlib.util.find_spec('ortools'),'OR-Tools not installed')
+    def test_joint(self):
+        g=[[2,0,3],[0,0,0]]
+        status,r=solve_joint(g,[2]+[0]*8,SALES,60,10,1,lambda r:None,threading.Event(),lambda s:None,
+                             upgrade_gold=UPGRADE_GOLD)
+        self.assertEqual(status,'OPTIMAL');self.assertEqual(r['avgLevel'],10);self.assertEqual(r['capacity'][0],10)
+    @unittest.skipUnless(importlib.util.find_spec('ortools'),'OR-Tools not installed')
+    def test_joint_nonlinear(self):
+        g=[[2,0,3],[1,0,1]]
+        status,r=solve_joint(g,[30]+[0]*8,SALES,60,10,1,lambda r:None,threading.Event(),lambda s:None,
+                             upgrade_gold=UPGRADE_GOLD)
+        self.assertEqual(status,'OPTIMAL');self.assertEqual(r['avgLevel'],20);self.assertEqual(r['capacity'][0],30)
+
+    @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
+    def test_one_customer_can_buy_from_four_shelves(self):
+        grid = [[2, 0, 0, 3], [0, 0, 0, 0]]
+        status, result = solve_joint(grid, [100] + [0] * 8, SALES, 20, 10, 1,
+                                     lambda result: None, threading.Event(), lambda solver: None,
+                                     upgrade_gold=UPGRADE_GOLD)
+        self.assertEqual(status, 'OPTIMAL')
+        self.assertEqual(result['capacity'][0], 100)
+        self.assertEqual(sorted(shelf['lv'] for shelf in result['shelves']), [10, 20, 20, 20])
+
+    @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
+    def test_gold_objective_allows_wide_level_gap(self):
+        # The cheap shelf only needs to satisfy its own category.
+        grid = [[2, 0, 3], [0, 1, 0]]
+        status, result = solve_joint(grid, [60, 10] + [0] * 7, SALES, 60, 6, 1,
+                                     lambda result: None, threading.Event(), lambda solver: None,
+                                     upgrade_gold=UPGRADE_GOLD)
+        self.assertEqual(status, 'OPTIMAL')
+        self.assertEqual(sorted(shelf['lv'] for shelf in result['shelves']), [10, 30])
+        expected = sum(row['gold'] for row in D['shelfLevels'][:9]) + sum(
+            row['gold'] for row in D['shelfLevels'][:29])
+        self.assertEqual(result['upgradeGold'], expected)
+
+    @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
+    def test_joint_search_improves_a_feasible_fixed_route(self):
+        grid = [[2, 0, 3], [0, 0, 0]]
+        longer_route = [0, 3, 4, 5, 2]
+        reports = []
+        with patch('solver.detour_route', return_value=longer_route):
+            status, result = solve_joint(grid, [20] + [0] * 8, SALES, 60, 6, 1,
+                                         reports.append, threading.Event(), lambda solver: None,
+                                         longer_route, upgrade_gold=UPGRADE_GOLD)
+        self.assertEqual(reports[0]['path'], longer_route)
+        self.assertGreater(reports[0]['upgradeGold'], result['upgradeGold'])
+        self.assertEqual(status, 'OPTIMAL')
+        self.assertEqual(result['path'], [0, 1, 2])
+        self.assertEqual(result['upgradeGold'], 2 * UPGRADE_GOLD[9])
+
+    @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
+    def test_cancel_during_solver_registration(self):
+        from ortools.sat.python import cp_model
+        grid = [[2, 0, 3], [1, 0, 1]]
+        stop = threading.Event()
+        with patch.object(cp_model.CpSolver, 'Solve', side_effect=AssertionError('solver started after cancellation')):
+            for budget in (1, 5):
+                stop.clear()
+                self.assertEqual(solve_joint(grid, [30] + [0] * 8, SALES, 60, budget, 1,
+                                             lambda result: None, stop, lambda solver: stop.set(),
+                                             upgrade_gold=UPGRADE_GOLD),
+                                 ('STOPPED', None))
+if __name__=='__main__':unittest.main()

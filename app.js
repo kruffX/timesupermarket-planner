@@ -1,0 +1,384 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const data = JSON.parse($('data').textContent);
+let g,grid,shop=1,level=1,items=[],blocks=new Set(),path=[],candidate=new Set(),selected=null,tool='select',dir=0,history=[],running=false,zoom=40,bounds,hover=-1,seq=0,timer=null;
+const cats=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器'],icons=['🍎','🥤','🥬','🧴','🏀','💻','💎','👕','📺'],sizes=['1x1','1x1','1x1','1x2','1x2','1x2','1x2','1x2','2x2'],palette=['#e9a293','#82b8d8','#a9cb8b','#e2bd88','#dba36d','#97afce','#c5a9db','#dcb4c8','#a6b6b4'];
+const canvas=$('canvas'),ctx=canvas.getContext('2d'),TOOL=[['select','↖','选择'],...cats.map((c,i)=>['cat'+i,icons[i],c+' '+sizes[i].replace('x','×')]),['block','▧','阻挡物'],['erase','✕','删除']];let jobId=null,weights=[];const saleTable=data.shelfLevels.map(x=>x.sell),upgradeGold=data.upgradeGold;
+function setWeights(values, source) {
+  const entry = data.demand[`${shop}-${level}`];
+  weights = values.slice();
+  $('demandSource').textContent = source;
+  $('weights').innerHTML = weights.map((value, i) =>
+    `<label class="weightrow"><span>${icons[i]} ${cats[i]}<br><small>单客上界 ${entry.peak[i]}</small></span><input type="number" min="0" max="10000000" value="${value ?? ''}" placeholder="待填" data-cat="${i}" aria-label="${cats[i]}单客目标"></label>`
+  ).join('');
+  for (const input of $('weights').querySelectorAll('input')) {
+    input.oninput = () => {
+      weights[Number(input.dataset.cat)] = input.validity.valid && input.value !== '' ? input.valueAsNumber : null;
+      $('demandSource').textContent = '已手动调整品类目标。';
+      clearStatus('需求已修改，需重新求解。');
+      message();
+      updateStats();
+    };
+  }
+}
+
+function setScaledPeakDemand(scale) {
+  const peak = data.demand[`${shop}-${level}`].peak;
+  setWeights(peak.map(value => Math.ceil(value * scale / 100)), `单客随机上界 × ${scale}%`);
+}
+
+const gemControls = {facet: 'gemFacet', capacity: 'gemCapacity', sell: 'gemSell'};
+const gemCatalog = data.gems ?? {};
+const stockTable = data.shelfLevels.map(level => level.capacity);
+let gemSelection, gemEffects;
+
+function setGems(selection = {}) {
+  if (!selection || typeof selection !== 'object' || Array.isArray(selection) ||
+      Object.keys(selection).some(slot => !Object.hasOwn(gemControls, slot))) throw Error('非法宝石配置');
+  const ids = {}, effects = {};
+  for (const slot of Object.keys(gemControls)) {
+    const id = selection[slot] ?? 0;
+    const gem = gemCatalog[slot]?.find(option => option.id === id);
+    if (id !== 0 && !gem) throw Error('宝石与槽位不匹配');
+    ids[slot] = id;
+    effects[slot] = gem?.value ?? (slot === 'facet' ? 1 : 0);
+  }
+  gemSelection = ids;
+  gemEffects = effects;
+  for (const [slot, control] of Object.entries(gemControls)) $(control).value = ids[slot];
+}
+
+for (const [slot, control] of Object.entries(gemControls)) {
+  const select = $(control);
+  for (const gem of gemCatalog[slot] ?? [])
+    select.add(new Option(slot === 'facet' ? gem.name : `${gem.name} +${gem.value}`, gem.id));
+  select.onchange = () => {
+    remember();
+    setGems({...gemSelection, [slot]: Number(select.value)});
+    refresh();
+    clearStatus('宝石配置已修改，需重新求解。');
+  };
+}
+setGems();
+
+for(let i=1;i<=7;i++)$('shop').add(new Option(i+' 店',i));for(let i=1;i<=13;i++)$('level').add(new Option(i+' 口碑',i));
+for(let [id,icon,label] of TOOL){let b=document.createElement('button');b.className='tool';b.dataset.tool=id;b.innerHTML=`<span class="ico">${icon}</span>${label}`;b.onclick=()=>setTool(id);$('tools').append(b);}
+function setTool(t){tool=t;selected=null;for(let b of $('tools').children)b.classList.toggle('sel',b.dataset.tool===t);draw();updateStats();}
+function message(s=''){$('message').textContent=s;}
+function snapshot(){return {items:items.map(a=>({...a})),blocks:[...blocks],gems:{...gemSelection}};}
+function remember(){history.push(snapshot());if(history.length>50)history.shift();$('undo').disabled=false;}
+function restore(s){setGems(s.gems);items=s.items.map(a=>({...a}));blocks=new Set(s.blocks);selected=null;refresh();}
+function clearStatus(text='手动布局 · 尚未进行最优性证明。'){$('status').textContent=text;$('status').className='status';$('progress').style.width='0';$('log').textContent='';}
+function loadMap(s,l){if(running)stop();shop=s;level=l;$('shop').value=s;$('level').value=l;grid=data.maps[`${s}-${l}`];g=graph(grid);items=[];blocks=new Set();history=[];selected=null;hover=-1;let rows=g.floor.map(i=>Math.floor(i/g.W)),cols=g.floor.map(i=>i%g.W);bounds={r0:Math.max(0,Math.min(...rows)-1),r1:Math.min(g.H-1,Math.max(...rows)+1),c0:Math.max(0,Math.min(...cols)-1),c1:Math.min(g.W-1,Math.max(...cols)+1)};$('mapInfo').textContent=`原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length-2} 格`;$('boardTitle').textContent=`${s} 店 · ${l} 口碑`;$('undo').disabled=true;clearStatus('尚未运行自动求解。');$('demandScale').value=100;setScaledPeakDemand(100);refresh();fit();message();}
+function occupied(){let m=new Map();for(let a of items)for(let i of footprint(g,a))m.set(i,a);return m;}
+function blockedCells(shelves, obstacles) {
+  const used = new Set(obstacles);
+  for (const shelf of shelves) for (const cell of footprint(g, shelf)) used.add(cell);
+  return used;
+}
+function refresh(){path=bfs(g,g.s,g.t,blockedCells(items,blocks))||[];candidate=space(g,path);draw();updateStats();}
+function fit(){let w=bounds.c1-bounds.c0+1,h=bounds.r1-bounds.r0+1;zoom=Math.max(16,Math.min(68,Math.floor(Math.min(($('viewport').clientWidth-38)/w,($('viewport').clientHeight-38)/h))));draw();}
+function rounded(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.stroke();}}
+function line(x1,y1,x2,y2,col,width=1){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=col;ctx.lineWidth=width;ctx.stroke();ctx.lineWidth=1;}
+function text(t,x,y,size,color='#27423d',weight='500'){ctx.font=`${weight} ${size}px sans-serif`;ctx.fillStyle=color;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,x,y);}
+function xy(i){return [(i%g.W-bounds.c0)*zoom,(Math.floor(i/g.W)-bounds.r0)*zoom];}
+function door(x,y,entry){let z=zoom,c=entry?'#267c5c':'#b56243';rounded(x+z*.12,y+z*.09,z*.76,z*.82,z*.09,'#fffaf1',c);rounded(x+z*.25,y+z*.2,z*.5,z*.6,z*.04,c);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x+z*.63,y+z*.53,z*.035,0,7);ctx.fill();text(entry?'↪':'✓',x+z*.47,y+z*.48,z*.37,'#fff','bold');}
+function crate(x,y){let z=zoom;rounded(x+z*.17,y+z*.17,z*.66,z*.66,z*.07,'#bfa080','#866749');line(x+z*.22,y+z*.22,x+z*.78,y+z*.78,'#876849',z*.07);line(x+z*.78,y+z*.22,x+z*.22,y+z*.78,'#876849',z*.07);}
+function drawShelf(shelf, pathCells) {
+  const [x, y] = xy(shelf.i);
+  const width = shelf.w * zoom, height = shelf.h * zoom;
+  const midpointX = x + width / 2, midpointY = y + height / 2;
+  const category = shelf.cat ?? 0;
+  const active = contact(g, shelf, pathCells, false, gemEffects.facet).score > 0;
+  const isSelected = selected === shelf;
+  const facesDown = shelf.dir === 2;
+  const levelSize = Math.max(8, zoom * .23);
+
+  rounded(x + 2, y + 2, width - 4, height - 4, Math.min(6, zoom * .13),
+          '#f9fcf9', isSelected ? '#156a5d' : '#6c7870');
+  rounded(x + zoom * .12, y + zoom * .13, width - zoom * .24, height - zoom * .26,
+          zoom * .08, palette[category], '#58706a');
+  text(icons[category], midpointX, midpointY + zoom * (facesDown ? .07 : -.07), zoom * .55, '#263b40');
+  const labelY = facesDown ? y + Math.max(5, zoom * .19) : y + height - Math.max(5, zoom * .16);
+  text('Lv' + (shelf.lv || 1), midpointX, labelY, levelSize, '#263b40', 'bold');
+
+  const [arrowX, arrowY] = [[midpointX, y + 2], [x + width - 2, midpointY],
+                            [midpointX, y + height - 2], [x + 2, midpointY]][shelf.dir];
+  const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][shelf.dir];
+  const back = zoom * .18, side = zoom * .12;
+  ctx.fillStyle = '#24473e';
+  ctx.beginPath();
+  ctx.moveTo(arrowX, arrowY);
+  ctx.lineTo(arrowX - dx * back - dy * side, arrowY - dy * back + dx * side);
+  ctx.lineTo(arrowX - dx * back + dy * side, arrowY - dy * back - dx * side);
+  ctx.fill();
+
+  if (!active) {
+    ctx.fillStyle = '#fff9';
+    ctx.fillRect(x + 2, y + 2, width - 4, height - 4);
+    text('!', midpointX, midpointY, zoom * .4, '#9e4b28', 'bold');
+  }
+  if (isSelected) {
+    ctx.strokeStyle = '#197a65';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x + 2, y + 2, width - 4, height - 4);
+    ctx.lineWidth = 1;
+  }
+}
+function draw(){if(!g)return;let z=zoom,w=(bounds.c1-bounds.c0+1)*z,h=(bounds.r1-bounds.r0+1)*z,scale=Math.min(2,window.devicePixelRatio||1);canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);canvas.style.width=w+'px';canvas.style.height=h+'px';ctx.setTransform(scale,0,0,scale,0,0);let p=new Set(path);for(let r=bounds.r0;r<=bounds.r1;r++)for(let c=bounds.c0;c<=bounds.c1;c++){let i=r*g.W+c,[x,y]=xy(i),val=g.flat[i];ctx.fillStyle=val===1?'#d8dfda':p.has(i)?'#f9e6a4':$('showSpace').checked&&candidate.has(i)?'#b5dfe3':(r+c)%2?'#faf9f2':'#f2f1e7';ctx.fillRect(x,y,z,z);ctx.strokeStyle=val===1?'#cbd4ce':'#d5dcd2';ctx.strokeRect(x+.5,y+.5,z-1,z-1);if(val===1){line(x+z*.25,y+z*.68,x+z*.68,y+z*.25,'#c3cec6',1);}if(blocks.has(i))crate(x,y);}
+ if(path.length){ctx.beginPath();for(let j=0;j<path.length;j++){let [x,y]=xy(path[j]);if(j)ctx.lineTo(x+z/2,y+z/2);else ctx.moveTo(x+z/2,y+z/2);}ctx.strokeStyle='#b78532';ctx.lineWidth=Math.max(2,z*.085);ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();ctx.lineWidth=1;for(let j=1;j<path.length-1;j++){let [x,y]=xy(path[j]),[nx,ny]=xy(path[j+1]),dx=Math.sign(nx-x),dy=Math.sign(ny-y);ctx.fillStyle='#9b6e2d';ctx.beginPath();ctx.moveTo(x+z/2+dx*z*.16,y+z/2+dy*z*.16);ctx.lineTo(x+z/2-dx*z*.04-dy*z*.09,y+z/2-dy*z*.04+dx*z*.09);ctx.lineTo(x+z/2-dx*z*.04+dy*z*.09,y+z/2-dy*z*.04-dx*z*.09);ctx.fill();}}
+ for(let a of items)drawShelf(a,p);let [sx,sy]=xy(g.s),[tx,ty]=xy(g.t);door(sx,sy,true);door(tx,ty,false);if(hover>=0&&g.flat[hover]===0&&!running){let a=shapeFor(hover),cells=a?footprint(g,a):[hover];for(let i of cells){let [x,y]=xy(i);ctx.strokeStyle='#208b78';ctx.lineWidth=2;ctx.strokeRect(x+2,y+2,z-4,z-4);}ctx.lineWidth=1;}}
+function layoutUpgradeGold(shelves) {
+  return shelves.reduce((total, shelf) => total + upgradeGold[(shelf.lv || 1) - 1], 0);
+}
+
+function levelCountLabels(counts) {
+  return counts.flatMap((count, level) => count ? [`Lv${level} × ${count}`] : []);
+}
+
+function updateStats() {
+  const totals = measure(g, path, items, gemEffects.facet), pathCells = new Set(path);
+  const counts = Array(9).fill(0), contacts = Array(9).fill(0);
+  const supply = Array(9).fill(0), stock = Array(9).fill(0), byLevel = Array(61).fill(0);
+  const categoryLevels = cats.map(() => Array(byLevel.length).fill(0));
+  let levelSum = 0;
+  for (const shelf of items) {
+    const category = shelf.cat ?? 0, level = shelf.lv || 1;
+    const hits = contact(g, shelf, pathCells, false, gemEffects.facet).score;
+    const full = stockTable[level - 1] + gemEffects.capacity;
+    counts[category]++;
+    contacts[category] += hits;
+    stock[category] += full;
+    supply[category] += Math.min(hits * (saleTable[level - 1] + gemEffects.sell), full);
+    byLevel[level]++;
+    categoryLevels[category][level]++;
+    levelSum += level;
+  }
+  const distribution = levelCountLabels(byLevel);
+  $('mShelves').textContent = `${totals.active}/${totals.shelves}`;
+  $('mSales').textContent = totals.sales;
+  $('mLength').textContent = totals.length;
+  $('mGold').textContent = items.length ? layoutUpgradeGold(items).toLocaleString() : '—';
+  $('extra').textContent = items.length
+    ? `${distribution.join(' · ')}｜平均等级 ${(levelSum / items.length).toFixed(2)}｜阻挡物 ${blocks.size} 个`
+    : `阻挡物 ${blocks.size} 个`;
+  $('counts').innerHTML = cats.map((category, i) => {
+    const goal = weights[i], missing = goal === null ? '—' : Math.max(0, goal - supply[i]);
+    const levels = levelCountLabels(categoryLevels[i]);
+    const breakdown = levels.length ? `<div class="shelf-level-counts">${levels.map(label => `<span>${label}</span>`).join('')}</div>` : '';
+    return `<tr><td>${icons[i]} ${category}${breakdown}</td><td>${counts[i]}</td><td>${goal ?? '?'}</td><td>${supply[i]}</td><td style="color:${missing > 0 ? '#a34c25' : 'inherit'}">${missing}</td><td>${contacts[i]}</td><td>${stock[i]}</td></tr>`;
+  }).join('');
+  $('selection').textContent = selected
+    ? `${cats[selected.cat]} ${selected.k.replace('x', '×')} · Lv${selected.lv || 1} · 朝向 ${['上','右','下','左'][selected.dir]} · 接触 ${contact(g, selected, pathCells, false, gemEffects.facet).score} 面`
+    : '未选中货架';
+  if (selected) $('manualLevel').value = selected.lv || 1;
+  $('boardHint').textContent = path.length ? '当前路线为实际摆放阻挡物后的最短路' : '当前入口与出口不连通';
+}
+function shapeFor(i){if(!tool.startsWith('cat'))return null;let cat=+tool.slice(3),k=sizes[cat],w=k==='1x1'?1:k==='1x2'?(dir%2?1:2):2,h=k==='1x1'?1:k==='1x2'?(dir%2?2:1):2;return {i,w,h,k,cat,dir,lv:Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10))};}
+function valid(a,ignore=null){let f=footprint(g,a),o=occupied();return f.length===a.w*a.h&&f.every(i=>g.flat[i]===0&&(!o.has(i)||o.get(i)===ignore));}
+function edit(i,erase=false){if(running||i<0||g.flat[i]!==0)return;let o=occupied(),a=o.get(i);if(erase||tool==='erase'){if(!a&&!blocks.has(i))return;remember();if(a)items=items.filter(x=>x!==a);blocks.delete(i);selected=null;}else if(tool==='select'){selected=a||null;draw();updateStats();return;}else if(tool==='block'){if(a){message('请先删除货架');return;}remember();if(blocks.has(i))blocks.delete(i);else blocks.add(i);}else{let b=shapeFor(i);if(!b||!valid(b)){message('货架越界或与现有货架重叠');return;}remember();for(let v of footprint(g,b))blocks.delete(v);items.push(b);selected=b;}
+ let old=history.at(-1);refresh();if(!path.length){restore(old);history.pop();$('undo').disabled=!history.length;message('该操作会堵死入口到出口的通道，已撤销。');return;}clearStatus();message();}
+function rotate(){if(running)return;if(selected){let a={...selected,dir:(selected.dir+1)%4};if(a.k==='1x2'){[a.w,a.h]=[a.h,a.w];}if(!valid(a,selected)){message('旋转后越界或发生重叠');return;}remember();let old=history.at(-1);for(let i of footprint(g,a))blocks.delete(i);items[items.indexOf(selected)]=a;selected=a;refresh();if(!path.length){restore(old);history.pop();$('undo').disabled=!history.length;message('旋转会堵死通道，已撤销');return;}clearStatus();}else{dir=(dir+1)%4;message('新货架方向：'+['上','右','下','左'][dir]);draw();}}
+function locate(e){let r=canvas.getBoundingClientRect(),c=Math.floor((e.clientX-r.left)/zoom)+bounds.c0,y=Math.floor((e.clientY-r.top)/zoom)+bounds.r0;if(c<bounds.c0||c>bounds.c1||y<bounds.r0||y>bounds.r1)return -1;return y*g.W+c;}
+canvas.onclick=e=>edit(locate(e));canvas.oncontextmenu=e=>{e.preventDefault();edit(locate(e),true);};canvas.onmousemove=e=>{let i=locate(e);if(i!==hover){hover=i;$('coord').textContent=i<0?'坐标 —':`行 ${Math.floor(i/g.W)+1} · 列 ${i%g.W+1}`;draw();}};canvas.onmouseleave=()=>{hover=-1;draw();};
+function configuration(){return {shop,level,demands:weights.slice(),gems:{...gemSelection},confirmed:true,maxLevel:Math.max(10,Math.min(60,Math.floor((+$('maxLevel').value||60)/10)*10)),seconds:Math.max(1,Math.min(86400,Number($('seconds').value)||60)),workers:Math.max(1,Math.min(32,Math.floor(+$('workers').value||4)))};}
+function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['save','load','png','csv','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
+function applyResult(res) {
+  const proposedPath = bfs(g, g.s, g.t, blockedCells(res.shelves, res.blocks), true);
+  if (!proposedPath || proposedPath.length !== res.path.length ||
+      proposedPath.some((cell, index) => cell !== res.path[index])) throw Error('结果路径验证失败');
+  if (measure(g, proposedPath, res.shelves, gemEffects.facet).sales !== res.score)
+    throw Error('前后端接触面数校验失败');
+  if (layoutUpgradeGold(res.shelves) !== res.upgradeGold) throw Error('前后端升级金币校验失败');
+  items = res.shelves.map(shelf => ({...shelf}));
+  blocks = new Set(res.blocks);
+  selected = null;
+  refresh();
+}
+const JOB_KEY = 'timesupermarket-planner-job';
+
+async function api(url, request) {
+  const settings = request === undefined ? {} : {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(request),
+  };
+  const response = await fetch(url, settings);
+  const data = await response.json();
+  if (!response.ok) {
+    const error = Error(data.error || 'HTTP ' + response.status);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function monitorJob(session) {
+  const {id, config, startedAt} = session;
+  const requestSeq = ++seq;
+  jobId = id;
+  $('stop').disabled = false;
+  let lastGold = null;
+
+  async function poll() {
+    if (requestSeq !== seq) return;
+    let job;
+    try {
+      job = await api('/api/job/' + id);
+    } catch (error) {
+      if (requestSeq !== seq) return;
+      if (error.status === 404) finish('求解任务已结束或服务已重启，可以重新求解。');
+      else {
+        $('status').textContent = '正在重新连接求解任务…';
+        timer = setTimeout(poll, 1000);
+      }
+      return;
+    }
+    if (requestSeq !== seq) return;
+    const result = job.result;
+    let failure = job.error;
+    if (result) {
+      try {
+        applyResult(result);
+      } catch (error) {
+        failure = error.message;
+      }
+      const gold = result.upgradeGold.toLocaleString();
+      if (lastGold !== result.upgradeGold) {
+        $('log').textContent = `${result.elapsed.toFixed(1)} 秒 · 升级金币 ${gold}\n` +
+          $('log').textContent.slice(0, 1800);
+        lastGold = result.upgradeGold;
+      }
+      let status = 'CP-SAT 搜索中';
+      if (job.done) {
+        if (result.optimal) status = '已证明升级金币最低（当前模型）';
+        else if (job.status === 'STOPPED') status = '已停止 · 保留目前最省金币的可行解';
+        else status = '目前最省金币的可行解 · 尚未证明最优';
+      }
+      $('status').textContent = `${status}\n升级金币 ${gold} · ${result.elapsed.toFixed(1)} 秒`;
+      $('status').className = 'status ' + (result.optimal && !failure ? 'good' : '');
+    } else if (job.done) {
+      $('status').textContent = job.status === 'INFEASIBLE' ? '当前需求与等级上限下无可行布局。'
+        : job.status === 'STOPPED' ? '已停止，尚无可行解。' : '时限内没有找到满足需求的解，原布局保留。';
+    }
+    if (job.done) {
+      finish(failure ? '求解失败：' + failure : undefined);
+      return;
+    }
+    timer = setTimeout(poll, 350);
+    $('progress').style.width = Math.min(99, (Date.now() - startedAt) / 10 / config.seconds) + '%';
+  }
+
+  poll();
+}
+
+async function solve() {
+  if (running) return;
+  const config = configuration();
+  if (config.demands.some(value => value === null) || !config.demands.some(value => value > 0)) {
+    message('各品类请填 0–10000000 的整数，至少一个品类大于 0。');
+    return;
+  }
+  const initialLayout = snapshot();
+  const startedAt = Date.now();
+  remember();
+  message();
+  $('log').textContent = '';
+  $('progress').style.width = '0';
+  lock(true);
+  $('stop').disabled = true;
+  try {
+    const {id} = await api('/api/solve', config);
+    const session = {id, config, startedAt, initialLayout};
+    sessionStorage.setItem(JOB_KEY, JSON.stringify(session));
+    $('status').textContent = 'CP-SAT 正在建立升级金币优化模型…';
+    monitorJob(session);
+  } catch (error) {
+    finish('求解失败：' + error.message);
+  }
+}
+
+function resumeJob() {
+  const saved = sessionStorage.getItem(JOB_KEY);
+  if (!saved) return;
+  try {
+    const session = JSON.parse(saved);
+    const {config, initialLayout, id} = session;
+    if (!/^[a-f0-9]{32}$/.test(id) || !data.maps[`${config.shop}-${config.level}`])
+      throw Error('无效的求解记录');
+    loadMap(config.shop, config.level);
+    setWeights(config.demands, '已恢复之前的求解目标。');
+    $('maxLevel').value = config.maxLevel;
+    $('seconds').value = config.seconds;
+    $('workers').value = config.workers;
+    restore(initialLayout);
+    remember();
+    lock(true);
+    $('status').textContent = '正在恢复求解任务…';
+    monitorJob(session);
+  } catch {
+    sessionStorage.removeItem(JOB_KEY);
+  }
+}
+
+function finish(message) {
+  clearTimeout(timer);
+  seq++;
+  jobId = null;
+  sessionStorage.removeItem(JOB_KEY);
+  lock(false);
+  $('progress').style.width = '100%';
+  if (message) $('status').textContent = message;
+}
+async function stop() {
+  if (!running || !jobId) return;
+  const id = jobId, requestSeq = seq;
+  $('stop').disabled = true;
+  try {
+    await api('/api/stop', {id});
+    if (requestSeq === seq && id === jobId) $('status').textContent = '正在停止 CP-SAT，保留当前最好解…';
+  } catch (error) {
+    if (requestSeq !== seq || id !== jobId) return;
+    message(error.message);
+    $('stop').disabled = false;
+  }
+}
+function download(content,name,type){let url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function filePrefix(){return `shop_${shop}_level_${level}`;}
+$('save').onclick = () => download(
+  JSON.stringify({format: LAYOUT_FORMAT, shop, level, demands: weights.slice(), ...snapshot()}, null, 2),
+  filePrefix() + '.json', 'application/json',
+);
+$('load').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const file = $('file').files[0];
+  if (!file) return;
+  try {
+    const layout = parseLayoutFile(JSON.parse(await file.text()), data.maps, sizes);
+    if (running) return;
+    setGems(layout.gems);
+    loadMap(layout.shop, layout.level);
+    if (layout.demands) setWeights(layout.demands, '从布局恢复的设计需求。');
+    restore(layout);
+    clearStatus('已读取布局（旧版非十级档货架已向上取整）。');
+  } catch (error) {
+    message('读取失败：' + error.message);
+  } finally {
+    $('file').value = '';
+  }
+};
+$('png').onclick=()=>{hover=-1;draw();let a=document.createElement('a');a.href=canvas.toDataURL('image/png');a.download=filePrefix()+'.png';a.click();};$('csv').onclick=()=>{let p=new Set(path),rows=grid.map((r,y)=>r.map((v,x)=>v===1?-1:p.has(y*g.W+x)?1:0).join(','));download(rows.join('\n')+'\n',filePrefix()+'_path.csv','text/csv');};
+$('maxLevel').onchange = () => clearStatus('等级上限已修改，需要重新求解。');
+$('applyDemandScale').onclick = () => {
+  const scale = $('demandScale').valueAsNumber;
+  if (!Number.isInteger(scale) || scale < 1 || scale > 300) {
+    message('整体倍率请填 1–300 的整数。');
+    return;
+  }
+  setScaledPeakDemand(scale);
+  updateStats();
+  clearStatus('已更新设计需求，需重新求解。');
+  message();
+};
+$('gameExport').onclick=()=>{$('presetName').value=`${shop}店${level}口碑-升级金币优化`;$('confirmExport').checked=false;$('exportInfo').textContent=`自动坐标偏移 (${data.coords[`${shop}-${level}`].x}, ${data.coords[`${shop}-${level}`].y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;$('exportRouteWarning').hidden = !path.length || Boolean(bfs(g,g.s,g.t,blockedCells(items,blocks),true));$('exportDialog').showModal();};$('cancelExport').onclick=()=>$('exportDialog').close();$('samplePreset').onchange=async()=>{try{let d=JSON.parse(await $('samplePreset').files[0].text());if(d.nVersion!==1||!Array.isArray(d.doodadLayoutDataList))throw Error('不符合游戏预设的第 1 版结构');if(Number.isInteger(d.nSlotIndex))$('slot').value=d.nSlotIndex;$('exportInfo').textContent='已读取样例槽位索引，请核对。';}catch(e){$('exportInfo').textContent=e.message;}};$('doExport').onclick=async()=>{if(!$('confirmExport').checked){$('exportInfo').textContent='请先确认导出参数。';return;}if (!$('slot').validity.valid || !Number.isInteger($('slot').valueAsNumber)) {$('exportInfo').textContent='槽位索引须为 0–5 的整数。';return;}try{let d=await api('/api/export',{shop,level,items,blocks:[...blocks],config:{slot:$('slot').valueAsNumber,name:$('presetName').value,gems:{...gemSelection}}});download(JSON.stringify(d,null,2),`layout_${d.nSlotIndex}.json`,'application/json');$('exportDialog').close();}catch(e){$('exportInfo').textContent='导出失败：'+e.message;}};
+$('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});loadMap(1,1);setTool('select');resumeJob();api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));
