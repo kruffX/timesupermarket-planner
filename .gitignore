@@ -7,6 +7,7 @@ node_modules/
 .DS_Store
 .env
 .env.*
+/verification/
 
 # Local game inputs and generated data
 maps.json
