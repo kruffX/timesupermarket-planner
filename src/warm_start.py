@@ -4,27 +4,70 @@ import random
 import time
 
 
+def single_face_contact_bound(path, neighbor_masks):
+    """Count distinct off-route neighbors, regardless of how often the path touches them."""
+    path_mask = adjacent_mask = 0
+    for cell in path:
+        path_mask |= 1 << cell
+        adjacent_mask |= neighbor_masks[cell]
+    return bin(adjacent_mask & ~path_mask).count('1')
+
+
+def _replace_route_segment(neighbors, route, left, right, shortest_path, rng):
+    if right - left < 2:
+        return None
+    start, finish = route[left], route[right]
+    retained = route[:left] + route[right + 1:]
+    # A new segment cannot touch the old route except at its own endpoints.
+    blocked = {cell for previous in retained for cell in neighbors[previous]}
+    blocked.update(retained)
+    blocked.difference_update((start, finish))
+    blocked.add(rng.choice(route[left + 1:right]))
+    replacement = shortest_path(neighbors, start, finish, blocked)
+    if replacement:
+        return route[:left] + replacement + route[right + 1:]
+    return None
+
+
 def extend_route(neighbors, route, shortest_path, contact_bound, deadline, stop, seed):
     """Replace short sections while keeping the resulting route chordless."""
     rng = random.Random(seed)
+    best_bound = contact_bound(route)
     for _ in range(min(1600, 4 * len(neighbors))):
         if stop.is_set() or time.monotonic() >= deadline or len(route) < 3:
             break
         left = rng.randrange(len(route) - 2)
         right = rng.randint(left + 2, min(left + 7, len(route) - 1))
-        start, finish = route[left], route[right]
-        retained = route[:left] + route[right + 1:]
-        # A new segment cannot touch the old route except at its own endpoints.
-        blocked = {cell for previous in retained for cell in neighbors[previous]}
-        blocked.update(retained)
-        blocked.difference_update((start, finish))
-        blocked.add(rng.choice(route[left + 1:right]))
-        replacement = shortest_path(neighbors, start, finish, blocked)
-        if replacement:
-            candidate = route[:left] + replacement + route[right + 1:]
-            if contact_bound(candidate) >= contact_bound(route):
+        candidate = _replace_route_segment(neighbors, route, left, right, shortest_path, rng)
+        if candidate:
+            candidate_bound = contact_bound(candidate)
+            if candidate_bound >= best_bound:
                 route = candidate
+                best_bound = candidate_bound
     return route
+
+
+def improve_routes(neighbors, shortest_path, contact_cells, max_level, incumbent, try_route, deadline, stop):
+    """Reopen route segments near costly shelves and optimize each candidate's full layout."""
+    rng = random.Random(0)
+    attempted = set()
+    for _ in range(250):
+        if stop.is_set() or deadline - time.monotonic() < .08:
+            break
+        layout = incumbent()
+        route, shelves = layout['path'], layout['shelves']
+        positions = {cell: i for i, cell in enumerate(route)}
+        expensive = [shelf for shelf in shelves if shelf['lv'] >= max_level - 10]
+        shelf = rng.choice(expensive or shelves)
+        position = rng.choice([positions[cell] for cell in contact_cells(shelf) if cell in positions])
+        left = max(0, position - rng.randrange(2, 13))
+        right = min(len(route) - 1, position + rng.randrange(2, 13))
+        candidate = _replace_route_segment(neighbors, route, left, right, shortest_path, rng)
+        if candidate:
+            key = tuple(candidate)
+            if key not in attempted:
+                attempted.add(key)
+                try_route(candidate, layout['upgradeGold'] - 1)
 
 
 def fixed_placements(candidates, path):
@@ -55,7 +98,8 @@ def route_rank(placements, needed, best_supply):
     return sum(max(0, need - capacity[shape]) for shape, need in needed.items())
 
 
-def solve_fixed_route(placements, sizes, options, demands, deadline, workers, stop, register_solver, report):
+def solve_fixed_route(placements, sizes, options, demands, deadline, workers, stop, register_solver, report,
+                      *, max_gold=None):
     from ortools.sat.python import cp_model
 
     model = cp_model.CpModel()
@@ -89,7 +133,10 @@ def solve_fixed_route(placements, sizes, options, demands, deadline, workers, st
         model.Add(sum(capacity) >= demands[cat])
     for key, variables in groups.items():
         model.Add(sum(variables) == sum(assigned[key]))
-    model.Minimize(sum(cost * count for _, _, _, _, cost, count in allocations))
+    gold = sum(cost * count for _, _, _, _, cost, count in allocations)
+    if max_gold is not None:
+        model.Add(gold <= max_gold)
+    model.Minimize(gold)
 
     class Callback(cp_model.CpSolverSolutionCallback):
         def on_solution_callback(self):

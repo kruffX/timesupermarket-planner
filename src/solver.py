@@ -7,7 +7,8 @@ from itertools import accumulate
 from math import ceil, lcm
 import time
 from .shelf_gems import NO_GEMS
-from .warm_start import extend_route, fixed_placements, route_rank, solve_fixed_route
+from .warm_start import (extend_route, fixed_placements, improve_routes, route_rank, single_face_contact_bound,
+                         solve_fixed_route)
 
 NAMES=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器']
 SIZES=['1x1']*3+['1x2']*5+['2x2']
@@ -419,8 +420,15 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
             for (hits, _), (supply, _) in options.items():
                 best_supply[shape, hits] = max(best_supply[shape, hits], supply)
 
-        def contact_bound(path):
-            return route_contact_bound(path, K, gems)
+        if gems.faces == 1:
+            # Single-facing shelves need a distinct unoccupied front cell for each contact.
+            neighbor_masks = {u: sum(1 << v for v in neighbors) for u, neighbors in adj.items()}
+
+            def contact_bound(path):
+                return single_face_contact_bound(path, neighbor_masks)
+        else:
+            def contact_bound(path):
+                return route_contact_bound(path, K, gems)
 
         paths = {tuple(seed): seed}
         for route_seed in (12, 29, 101, 321):
@@ -440,6 +448,21 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
             budget = (deadline - time.monotonic()) / (len(probes) - index)
             solve_fixed_route(fixed, SIZES, active, demands, time.monotonic() + budget, workers, stop,
                               register_solver, lambda items, path=path: save_result(path, items))
+        now = time.monotonic()
+        remaining = seconds - (now - start)
+        # Keep most of the remaining time for the complete model, and skip light workloads.
+        if best and best['upgradeGold'] > 0 and total_min_contacts >= 24 and remaining >= 3 and not stop.is_set():
+            repair_deadline = now + min(12, remaining * .45)
+
+            def try_repair(path, max_gold):
+                if contact_bound(path) >= total_min_contacts:
+                    fixed = fixed_placements(placements_on_map, path)
+                    probe_deadline = min(repair_deadline, time.monotonic() + .27)
+                    solve_fixed_route(fixed, SIZES, active, demands, probe_deadline, workers, stop, register_solver,
+                                      lambda items: save_result(path, items), max_gold=max_gold)
+
+            improve_routes(adj, bfs, lambda shelf: contact_cells(H, W, shelf, gems.faces), max_level, lambda: best,
+                           try_repair, repair_deadline, stop)
     elif seed and remaining >= 3 and not stop.is_set():
         deadline = now + min(5, remaining * .15)
         alternative = detour_route(adj, direct, gems, min(deadline, now + .12), stop) if direct else seed
