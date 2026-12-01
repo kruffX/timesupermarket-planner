@@ -19,31 +19,44 @@ def _configured_averages(entry):
     ]
 
 
-def peak_demands(entry, previous, upgrade_exp, upgrade_ratio):
-    """Return the random maximum for each category one point below the upgrade threshold."""
-    if upgrade_exp == -1:
+def demand_profile(entry, previous, upgrade_exp, upgrade_ratio):
+    """Keep the inputs needed to calculate each category's demand at any experience."""
+    capped = upgrade_exp == -1
+    if capped:
         threshold = MAX_PRAISE_THRESHOLD
     else:
         threshold = int(_float32(_float32(upgrade_exp) * _float32(upgrade_ratio)))
     if threshold < 1:
         raise ValueError('口碑升级经验阈值须为正数')
-    progress = _float32(_float32(threshold - 1) / _float32(threshold))
-
     current = _configured_averages(entry)
     if previous is None:
         prior = [(amount + 1) // 2 for amount in current]
     else:
         prior = _configured_averages(previous)
 
-    peaks = []
-    for amount, prior_amount in zip(current, prior):
-        if amount == 0:
-            peaks.append(0)
-            continue
-        ceiling = max(4, amount)
+    ceilings = [max(4, amount) if amount else 0 for amount in current]
+    starts = []
+    for ceiling, prior_amount in zip(ceilings, prior):
         start = round(_float32(_float32(prior_amount or ceiling // 2) * _float32(1.2)))
-        start = max(4, min(ceiling, start))
+        starts.append(min(ceiling, max(4, start)))
+    return {'threshold': threshold, 'capped': capped, 'start': starts, 'ceiling': ceilings}
+
+
+def demands_at_experience(profile, experience):
+    """Apply the game's float32 interpolation and Unity rounding to per-customer demand."""
+    threshold = profile['threshold']
+    if type(experience) is not int or not 0 <= experience < threshold:
+        raise ValueError('口碑经验须在当前等级范围内')
+    progress = _float32(_float32(experience) / _float32(threshold))
+    peaks = []
+    for start, ceiling in zip(profile['start'], profile['ceiling']):
         base = round(_float32(_float32(start) + _float32(_float32(ceiling - start) * progress)))
         margin = round(_float32(_float32(base) * _float32(0.1)))
         peaks.append(base + margin)
     return peaks
+
+
+def peak_demands(entry, previous, upgrade_exp, upgrade_ratio):
+    """Return the random maximum for each category one point below the upgrade threshold."""
+    profile = demand_profile(entry, previous, upgrade_exp, upgrade_ratio)
+    return demands_at_experience(profile, profile['threshold'] - 1)

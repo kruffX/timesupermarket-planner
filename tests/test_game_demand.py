@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from src.game_demand import peak_demands
+from src.game_demand import MAX_PRAISE_THRESHOLD, demand_profile, demands_at_experience, peak_demands
 from src.paths import maps_path
 
 
@@ -29,3 +29,20 @@ class GameDemandTests(unittest.TestCase):
         entry = {'values': [100, 19], 'buyers': [1, 1]}
         previous = {'values': [90, 0], 'buyers': [1, 0]}
         self.assertEqual(peak_demands(entry, previous, 2, 1), [110, 17])
+
+    def test_experience_interpolates_ceiled_per_customer_values_with_unity_rounding(self):
+        entry = {'values': [19, 0, 100], 'buyers': [2, 0, 1]}
+        profile = demand_profile(entry, None, 8, 1)
+        self.assertEqual(profile['ceiling'], [10, 0, 100])
+        self.assertEqual(demands_at_experience(profile, 0), [7, 0, 66])
+        self.assertEqual(demands_at_experience(profile, 1), [7, 0, 71])
+        self.assertEqual(demands_at_experience(profile, 3), [9, 0, 83])
+        self.assertEqual(demands_at_experience(profile, 7), [11, 0, 105])
+        with self.assertRaises(ValueError):
+            demands_at_experience(profile, 8)
+
+    def test_max_reputation_uses_the_game_internal_threshold(self):
+        profile = demand_profile({'values': [10], 'buyers': [1]}, None, -1, 1)
+        self.assertTrue(profile['capped'])
+        self.assertEqual(profile['threshold'], MAX_PRAISE_THRESHOLD)
+        self.assertEqual(demands_at_experience(profile, MAX_PRAISE_THRESHOLD - 1), [11])

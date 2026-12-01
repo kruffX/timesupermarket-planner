@@ -62,7 +62,7 @@ class PlannerServer(ThreadingHTTPServer):
         upper = gems.contact_upper_bound(walkable)
         if required > upper:
             raise ValueError(f'当前目标和等级上限超出模型能力：至少需 {required} 个接触面，'
-                             f'几何理论上限 {upper}。可调低整体倍率或个别品类目标。')
+                             f'几何理论上限 {upper}。可调低口碑经验或个别品类目标。')
 
         job_id = uuid.uuid4().hex
         job = dict(status='RUNNING', done=False, result=None, error=None, stop=threading.Event(), solver=None)

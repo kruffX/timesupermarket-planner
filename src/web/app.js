@@ -4,12 +4,52 @@ const data = JSON.parse($('data').textContent);
 let g,grid,shop=1,level=1,items=[],blocks=new Set(),path=[],candidate=new Set(),selected=null,tool='select',dir=0,history=[],running=false,zoom=40,bounds,hover=-1,seq=0,timer=null;
 const cats=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器'],icons=['🍎','🥤','🥬','🧴','🏀','💻','💎','👕','📺'],sizes=['1x1','1x1','1x1','1x2','1x2','1x2','1x2','1x2','2x2'],palette=['#e9a293','#82b8d8','#a9cb8b','#e2bd88','#dba36d','#97afce','#c5a9db','#dcb4c8','#a6b6b4'];
 const canvas=$('canvas'),ctx=canvas.getContext('2d'),TOOL=[['select','↖','选择'],...cats.map((c,i)=>['cat'+i,icons[i],c+' '+sizes[i].replace('x','×')]),['block','▧','阻挡物'],['erase','✕','删除']];let jobId=null,weights=[];const saleTable=data.shelfLevels.map(x=>x.sell),upgradeGold=data.upgradeGold;
+let praiseExp = null;
+
+function demandEntry() {
+  return data.demand[`${shop}-${level}`];
+}
+
+function experienceDemands({threshold, start, ceiling}, experience) {
+  const f32 = Math.fround;
+  const roundEven = value => {
+    const lower = Math.floor(value);
+    return value - lower === .5 ? lower + lower % 2 : Math.round(value);
+  };
+  const progress = f32(f32(experience) / f32(threshold));
+  return start.map((from, i) => {
+    const base = roundEven(f32(f32(from) + f32(f32(ceiling[i] - from) * progress)));
+    return base + roundEven(f32(f32(base) * f32(.1)));
+  });
+}
+
+function setExperience(experience) {
+  const profile = demandEntry().experience;
+  $('praiseExperience').hidden = !profile;
+  if (!profile) {
+    praiseExp = null;
+    return;
+  }
+  const maximum = profile.threshold - 1;
+  praiseExp = Number.isInteger(experience) && experience >= 0 && experience <= maximum ? experience : maximum;
+  for (const id of ['praiseExp', 'praiseExpInput']) {
+    $(id).max = maximum;
+    $(id).value = praiseExp;
+  }
+  $('praiseExpLimit').textContent = `/ ${maximum.toLocaleString()} 点${profile.capped ? '（满口碑）' : ''}`;
+}
+
+function referenceDemands() {
+  const entry = demandEntry();
+  return entry.experience ? experienceDemands(entry.experience, praiseExp) : entry.peak;
+}
+
 function setWeights(values, source) {
-  const entry = data.demand[`${shop}-${level}`];
-  weights = values.slice();
+  const reference = referenceDemands();
+  weights = (values ?? reference).slice();
   $('demandSource').textContent = source;
   $('weights').innerHTML = weights.map((value, i) =>
-    `<label class="weightrow"><span>${icons[i]} ${cats[i]}<br><small>单客上界 ${entry.peak[i]}</small></span><input type="number" min="0" max="10000000" value="${value ?? ''}" placeholder="待填" data-cat="${i}" aria-label="${cats[i]}单客目标"></label>`
+    `<label class="weightrow"><span>${icons[i]} ${cats[i]}<br><small>单客上界 ${reference[i]}</small></span><input type="number" min="0" max="10000000" value="${value ?? ''}" placeholder="待填" data-cat="${i}" aria-label="${cats[i]}单客目标"></label>`
   ).join('');
   for (const input of $('weights').querySelectorAll('input')) {
     input.oninput = () => {
@@ -22,9 +62,11 @@ function setWeights(values, source) {
   }
 }
 
-function setScaledPeakDemand(scale) {
-  const peak = data.demand[`${shop}-${level}`].peak;
-  setWeights(peak.map(value => Math.ceil(value * scale / 100)), `单客随机上界 × ${scale}%`);
+function setExperienceDemands(experience, values, source) {
+  setExperience(experience);
+  setWeights(values, source ?? (praiseExp === null
+    ? '使用已导入的单客峰值。重新导入 Settings 即可按经验调整。'
+    : '按所选经验的单客随机上界。'));
 }
 
 const gemControls = {facet: 'gemFacet', capacity: 'gemCapacity', sell: 'gemSell'};
@@ -69,7 +111,7 @@ function snapshot(){return {items:items.map(a=>({...a})),blocks:[...blocks],gems
 function remember(){history.push(snapshot());if(history.length>50)history.shift();$('undo').disabled=false;}
 function restore(s){setGems(s.gems);items=s.items.map(a=>({...a}));blocks=new Set(s.blocks);selected=null;refresh();}
 function clearStatus(text='手动布局 · 尚未进行最优性证明。'){$('status').textContent=text;$('status').className='status';$('progress').style.width='0';$('log').textContent='';}
-function loadMap(s,l){if(running)stop();shop=s;level=l;$('shop').value=s;$('level').value=l;grid=data.maps[`${s}-${l}`];g=graph(grid);items=[];blocks=new Set();history=[];selected=null;hover=-1;let rows=g.floor.map(i=>Math.floor(i/g.W)),cols=g.floor.map(i=>i%g.W);bounds={r0:Math.max(0,Math.min(...rows)-1),r1:Math.min(g.H-1,Math.max(...rows)+1),c0:Math.max(0,Math.min(...cols)-1),c1:Math.min(g.W-1,Math.max(...cols)+1)};$('mapInfo').textContent=`原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length-2} 格`;$('boardTitle').textContent=`${s} 店 · ${l} 口碑`;$('undo').disabled=true;clearStatus('尚未运行自动求解。');$('demandScale').value=100;setScaledPeakDemand(100);refresh();fit();message();}
+function loadMap(s,l){if(running)stop();shop=s;level=l;$('shop').value=s;$('level').value=l;grid=data.maps[`${s}-${l}`];g=graph(grid);items=[];blocks=new Set();history=[];selected=null;hover=-1;let rows=g.floor.map(i=>Math.floor(i/g.W)),cols=g.floor.map(i=>i%g.W);bounds={r0:Math.max(0,Math.min(...rows)-1),r1:Math.min(g.H-1,Math.max(...rows)+1),c0:Math.max(0,Math.min(...cols)-1),c1:Math.min(g.W-1,Math.max(...cols)+1)};$('mapInfo').textContent=`原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length-2} 格`;$('boardTitle').textContent=`${s} 店 · ${l} 口碑`;$('undo').disabled=true;clearStatus('尚未运行自动求解。');setExperienceDemands();refresh();fit();message();}
 function occupied(){let m=new Map();for(let a of items)for(let i of footprint(g,a))m.set(i,a);return m;}
 function blockedCells(shelves, obstacles) {
   const used = new Set(obstacles);
@@ -289,7 +331,7 @@ async function solve() {
   $('stop').disabled = true;
   try {
     const {id} = await api('/api/solve', config);
-    const session = {id, config, startedAt, initialLayout};
+    const session = {id, config, startedAt, initialLayout, praiseExp};
     sessionStorage.setItem(JOB_KEY, JSON.stringify(session));
     $('status').textContent = 'CP-SAT 正在建立升级金币优化模型…';
     monitorJob(session);
@@ -307,7 +349,7 @@ function resumeJob() {
     if (!/^[a-f0-9]{32}$/.test(id) || !data.maps[`${config.shop}-${config.level}`])
       throw Error('无效的求解记录');
     loadMap(config.shop, config.level);
-    setWeights(config.demands, '已恢复之前的求解目标。');
+    setExperienceDemands(session.praiseExp, config.demands, '已恢复之前的求解目标。');
     $('maxLevel').value = config.maxLevel;
     $('seconds').value = config.seconds;
     $('workers').value = config.workers;
@@ -346,7 +388,7 @@ async function stop() {
 function download(content,name,type){let url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function filePrefix(){return `shop_${shop}_level_${level}`;}
 $('save').onclick = () => download(
-  JSON.stringify({format: LAYOUT_FORMAT, shop, level, demands: weights.slice(), ...snapshot()}, null, 2),
+  JSON.stringify({format: LAYOUT_FORMAT, shop, level, praiseExp, demands: weights.slice(), ...snapshot()}, null, 2),
   filePrefix() + '.json', 'application/json',
 );
 $('load').onclick = () => $('file').click();
@@ -358,7 +400,7 @@ $('file').onchange = async () => {
     if (running) return;
     setGems(layout.gems);
     loadMap(layout.shop, layout.level);
-    if (layout.demands) setWeights(layout.demands, '从布局恢复的设计需求。');
+    setExperienceDemands(layout.praiseExp, layout.demands, layout.demands ? '从布局恢复的设计需求。' : undefined);
     restore(layout);
     clearStatus('已读取布局（旧版非十级档货架已向上取整）。');
   } catch (error) {
@@ -369,16 +411,21 @@ $('file').onchange = async () => {
 };
 $('png').onclick=()=>{hover=-1;draw();let a=document.createElement('a');a.href=canvas.toDataURL('image/png');a.download=filePrefix()+'.png';a.click();};
 $('maxLevel').onchange = () => clearStatus('等级上限已修改，需要重新求解。');
-$('applyDemandScale').onclick = () => {
-  const scale = $('demandScale').valueAsNumber;
-  if (!Number.isInteger(scale) || scale < 1 || scale > 300) {
-    message('整体倍率请填 1–300 的整数。');
+function changeExperience(experience) {
+  setExperienceDemands(experience);
+  updateStats();
+  clearStatus('口碑经验已修改，需重新求解。');
+  message();
+}
+$('praiseExp').oninput = event => changeExperience(event.target.valueAsNumber);
+$('praiseExpInput').onchange = event => {
+  const input = event.target;
+  if (!input.validity.valid || !Number.isInteger(input.valueAsNumber)) {
+    input.value = praiseExp;
+    message(`口碑经验请填 0–${input.max} 的整数。`);
     return;
   }
-  setScaledPeakDemand(scale);
-  updateStats();
-  clearStatus('已更新设计需求，需重新求解。');
-  message();
+  changeExperience(input.valueAsNumber);
 };
 $('gameExport').onclick=()=>{$('presetName').value=`${shop}店${level}口碑-升级金币优化`;$('confirmExport').checked=false;$('exportInfo').textContent=`自动坐标偏移 (${data.coords[`${shop}-${level}`].x}, ${data.coords[`${shop}-${level}`].y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;$('exportRouteWarning').hidden = !path.length || Boolean(bfs(g,g.s,g.t,blockedCells(items,blocks),true));$('exportDialog').showModal();};$('cancelExport').onclick=()=>$('exportDialog').close();$('samplePreset').onchange=async()=>{try{let d=JSON.parse(await $('samplePreset').files[0].text());if(d.nVersion!==1||!Array.isArray(d.doodadLayoutDataList))throw Error('不符合游戏预设的第 1 版结构');if(Number.isInteger(d.nSlotIndex))$('slot').value=d.nSlotIndex;$('exportInfo').textContent='已读取样例槽位索引，请核对。';}catch(e){$('exportInfo').textContent=e.message;}};$('doExport').onclick=async()=>{if(!$('confirmExport').checked){$('exportInfo').textContent='请先确认导出参数。';return;}if (!$('slot').validity.valid || !Number.isInteger($('slot').valueAsNumber)) {$('exportInfo').textContent='槽位索引须为 0–4 的整数。';return;}try{let d=await api('/api/export',{shop,level,items,blocks:[...blocks],config:{slot:$('slot').valueAsNumber,name:$('presetName').value,gems:{...gemSelection}}});download(JSON.stringify(d,null,2),`layout_${d.nSlotIndex}.json`,'application/json');$('exportDialog').close();}catch(e){$('exportInfo').textContent='导出失败：'+e.message;}};
 $('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});loadMap(1,1);setTool('select');resumeJob();api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));

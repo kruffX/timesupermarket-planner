@@ -36,5 +36,6 @@ function parseLayoutFile(layout, maps, sizes) {
   const demands = +version[1] >= 4 && Array.isArray(layout.demands) && layout.demands.length === sizes.length &&
     layout.demands.every(value => value === null || (Number.isInteger(value) && value >= 0 && value <= 10000000))
     ? layout.demands : null;
-  return {shop: +layout.shop, level: +layout.level, items, blocks: layout.blocks, gems: layout.gems, demands};
+  return {shop: +layout.shop, level: +layout.level, items, blocks: layout.blocks, gems: layout.gems, demands,
+          praiseExp: layout.praiseExp};
 }
