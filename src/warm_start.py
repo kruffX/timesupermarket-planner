@@ -70,14 +70,16 @@ def improve_routes(neighbors, shortest_path, contact_cells, max_level, incumbent
                 try_route(candidate, layout['upgradeGold'] - 1)
 
 
-def fixed_placements(candidates, path):
+def fixed_placements(candidates, path, scores=None):
     """Find each available footprint and its best-facing contact count."""
-    path_cells = set(path)
+    if scores is None:
+        path_cells = set(path)
+        rated = ((shelf, cells, sum(cell in path_cells for cell in near))
+                 for shelf, cells, near in candidates if path_cells.isdisjoint(cells))
+    else:
+        rated = ((shelf, cells, hits) for (shelf, cells, _), hits in zip(candidates, scores))
     placements = {}
-    for shelf, cells, near in candidates:
-        if path_cells.intersection(cells):
-            continue
-        hits = sum(cell in path_cells for cell in near)
+    for shelf, cells, hits in rated:
         if not hits:
             continue
         footprint = tuple(cells)

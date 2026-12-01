@@ -75,6 +75,23 @@ UserData/Current/Normal/scene_4/layout/layout_2.json
 
 接下来会优先核对后续关卡的布局、宝石效果和整轮库存表现。欢迎在仓库的 [Issues](https://github.com/kruffX/timesupermarket-planner/issues) 提交报错、功能建议或实测反馈，附上游戏版本、店铺与口碑、宝石配置和复现步骤即可。截图可以帮助定位界面问题。
 
+## Metal 候选评分实验
+
+在 Apple Silicon 上可选用 Metal 批量计算候选货架是否侵占路线以及实际接触数。宿主仍按原有顺序择优，并用 CP-SAT 优化完整布局。默认使用 CPU。批次太小、Metal 库不可用或调用失败时使用 CPU。
+
+安装 Apple Command Line Tools，按快速开始准备环境并导入地图，再运行下面的命令。
+
+```bash
+clang -O3 -fobjc-arc -dynamiclib -framework Foundation -framework Metal \
+  src/metal_placements.m -o data/local/metal_placements.dylib
+TIMESUPERMARKET_GPU=1 python3 -m unittest tests.test_placement_acceleration
+TIMESUPERMARKET_GPU=1 python3 server.py
+```
+
+本机验证了 91 张图、四种接触模式共 1,167,846 个评分，结果和 CPU 一致。7 店 10 口的 4 条路线批量评分由约 3.17 毫秒降至 1.97 毫秒，完整求解的首解时间未见稳定改善。
+
+[Apple Metal 计算文档](https://developer.apple.com/documentation/metal/performing-calculations-on-a-gpu)
+
 ## 开发和验证
 
 | 目录 | 内容 |
