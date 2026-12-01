@@ -7,8 +7,9 @@ from itertools import accumulate
 from math import ceil, lcm
 import time
 from .layout_routes import routes_cover_demand, shortest_routes, trim_barriers
+from .placement_acceleration import FixedPlacements
 from .shelf_gems import NO_GEMS
-from .warm_start import (extend_route, fixed_placements, improve_routes, route_rank, single_face_contact_bound,
+from .warm_start import (extend_route, improve_routes, route_rank, single_face_contact_bound,
                          solve_fixed_route)
 
 NAMES=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器']
@@ -463,10 +464,11 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
                 break
             path = extend_route(adj, direct, bfs, contact_bound, route_deadline, stop, route_seed)
             paths[tuple(path)] = path
+        eligible_paths = [path for path in paths.values() if contact_bound(path) >= total_min_contacts]
+        placer = FixedPlacements(placements_on_map, H * W) if eligible_paths else None
         probes = []
-        for path in paths.values():
-            if contact_bound(path) >= total_min_contacts:
-                fixed = fixed_placements(placements_on_map, path)
+        if placer is not None:
+            for path, fixed in zip(eligible_paths, placer.many(eligible_paths)):
                 probes.append((route_rank(fixed, needed, best_supply), path, fixed))
         probes.sort(key=lambda probe: probe[0])
         for index, (_, path, fixed) in enumerate(probes):
@@ -483,7 +485,7 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
 
             def try_repair(path, max_gold):
                 if contact_bound(path) >= total_min_contacts:
-                    fixed = fixed_placements(placements_on_map, path)
+                    fixed = next(placer.many([path]))
                     probe_deadline = min(repair_deadline, time.monotonic() + .27)
                     solve_fixed_route(fixed, SIZES, active, demands, probe_deadline, workers, stop, register_solver,
                                       lambda items: save_result(path, items), max_gold=max_gold)

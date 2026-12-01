@@ -75,6 +75,29 @@ UserData/Current/Normal/scene_4/layout/layout_2.json
 
 接下来会优先核对后续关卡的布局、宝石效果和整轮库存表现。欢迎在仓库的 [Issues](https://github.com/kruffX/timesupermarket-planner/issues) 提交报错、功能建议或实测反馈，附上游戏版本、店铺与口碑、宝石配置和复现步骤即可。截图可以帮助定位界面问题。
 
+## CUDA 候选评分实验
+
+Windows 和 Ubuntu 上可用兼容 NVIDIA 显卡与驱动，通过 CuPy 批量计算固定路线的货架占位和接触数。完整布局继续由 CPU 上的 CP-SAT 优化。默认使用 CPU。批次太小、CUDA 不可用或调用失败时使用 CPU。CUDA 实机速度和驱动兼容性待验证。
+
+在支持当前 CuPy 的 Python 环境内完成快速开始。以下以 CUDA 12 的兼容驱动为例。具体版本见 [CuPy 安装文档](https://docs.cupy.dev/en/stable/install.html)。
+
+Windows PowerShell
+
+```powershell
+python -m pip install "cupy-cuda12x[ctk]"
+$env:TIMESUPERMARKET_GPU = "1"
+python -m unittest tests.test_placement_acceleration
+python server.py
+```
+
+Ubuntu
+
+```bash
+python3 -m pip install "cupy-cuda12x[ctk]"
+TIMESUPERMARKET_GPU=1 python3 -m unittest tests.test_placement_acceleration
+TIMESUPERMARKET_GPU=1 python3 server.py
+```
+
 ## 开发和验证
 
 | 目录 | 内容 |
