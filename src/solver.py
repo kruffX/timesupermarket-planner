@@ -6,6 +6,7 @@ from fractions import Fraction
 from itertools import accumulate
 from math import ceil, lcm
 import time
+from .layout_routes import routes_cover_demand, shortest_routes, trim_barriers
 from .shelf_gems import NO_GEMS
 from .warm_start import (extend_route, fixed_placements, improve_routes, route_rank, single_face_contact_bound,
                          solve_fixed_route)
@@ -211,23 +212,24 @@ def layout_occupancy(height, width, flat, items, blocks, max_level=60):
     return used
 
 
-def validate_result(grid,path,items,blocks,demands,sales,max_level,*,gems=NO_GEMS,stocks=None):
-    height, width, flat, _, adj, start, end = graph(grid)
-    used = layout_occupancy(height, width, flat, items, blocks, max_level)
-    if (not path or any(type(cell) is not int for cell in path)
-            or bfs(adj, start, end, used, unique=True) != path):
-        raise ValueError('求解路径与实际唯一最短路径不符')
-    if not items:
+def shelf_service(height, width, items, sales, stocks, gems):
+    for shelf in items:
+        level = shelf.get('lv', 10) - 1
+        stock = stocks[level] + gems.capacity_bonus if stocks else None
+        yield (shelf['cat'], set(contact_cells(height, width, shelf, gems.faces)),
+               sales[level] + gems.sell_bonus, stock)
+
+
+def path_service(path, choices, service, demands):
+    if not service:
         raise ValueError('求解结果没有货架')
     path_cells = set(path)
     faces, capacity, contributions = [0] * len(SIZES), [0] * len(SIZES), []
-    for shelf in items:
-        category = shelf['cat']
-        count = contacts(height, width, shelf, path_cells, gems.faces)
+    for category, near, per_sale, stock in service:
+        count = len(near.intersection(path_cells))
         if not count or not demands[category]:
             raise ValueError('结果含无有效接触或无需求品类的货架')
-        level = shelf.get('lv', 10) - 1
-        supply = gems.supply(sales[level], stocks[level] if stocks else None, count)
+        supply = count * per_sale if stock is None else min(count * per_sale, stock)
         faces[category] += count
         capacity[category] += supply
         contributions.append((category, supply))
@@ -235,7 +237,20 @@ def validate_result(grid,path,items,blocks,demands,sales,max_level,*,gems=NO_GEM
         raise ValueError('货架未满足各品类的单客需求')
     if any(capacity[category] - supply >= demands[category] for category, supply in contributions):
         raise ValueError('结果含可直接移除的冗余货架')
+    if len(choices) > len(path) and not routes_cover_demand(choices, path[0], service, demands):
+        raise ValueError('存在无法保证单客供给的等长路线')
     return faces, capacity
+
+
+def validate_result(grid,path,items,blocks,demands,sales,max_level,*,gems=NO_GEMS,stocks=None):
+    height, width, flat, _, adj, start, end = graph(grid)
+    used = layout_occupancy(height, width, flat, items, blocks, max_level)
+    actual, choices = shortest_routes(adj, start, end, used)
+    if not path or any(type(cell) is not int for cell in path) or actual != path:
+        raise ValueError('求解路径与实际最短路径不符')
+    service = list(shelf_service(height, width, items, sales, stocks, gems))
+    return path_service(path, choices, service, demands)
+
 
 def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,register_solver,seed=None,
                 *,upgrade_gold,gems=NO_GEMS,stocks=None):
@@ -373,7 +388,19 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
         cost = sum(upgrade_gold[a['lv'] - 1] for a in items)
         if best is not None and cost >= best['upgradeGold']:
             return
-        occ={i for a in items for i in footprint(W,a)};blocks=set(floor)-set(path)-occ
+        occupied = {cell for shelf in items for cell in footprint(W, shelf)}
+        service = list(shelf_service(H, W, items, sales, stocks, gems))
+
+        def usable(candidate, choices):
+            if not candidate:
+                return False
+            try:
+                path_service(candidate, choices, service, demands)
+            except ValueError:
+                return False
+            return True
+
+        path, blocks = trim_barriers(adj, path, occupied, usable)
         faces,cap=validate_result(grid,path,items,blocks,demands,sales,max_level,gems=gems,stocks=stocks)
         level_sum = sum(a['lv'] for a in items)
         best = dict(path=path, shelves=items, blocks=sorted(blocks), contacts=faces, capacity=cap,
@@ -530,11 +557,5 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
                 offer(solver)
                 proved = status == cp_model.OPTIMAL
     if best:
-        path=best['path'];items=best['shelves'];blocks=set(best['blocks']);occ={i for a in items for i in footprint(W,a)}
-        for i in sorted(blocks):
-            if stop.is_set() or time.monotonic()-start>seconds+1:break
-            blocks.remove(i)
-            if bfs(adj,s,t,occ|blocks,unique=True)!=path:blocks.add(i)
-        validate_result(grid,path,items,blocks,demands,sales,max_level,gems=gems,stocks=stocks)
-        best=dict(best,blocks=sorted(blocks),optimal=proved,elapsed=time.monotonic()-start);report(best)
+        best=dict(best,optimal=proved,elapsed=time.monotonic()-start);report(best)
     return ('OPTIMAL' if proved else 'STOPPED' if stop.is_set() else 'FEASIBLE' if best else status_name),best

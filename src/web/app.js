@@ -226,7 +226,7 @@ canvas.onclick=e=>edit(locate(e));canvas.oncontextmenu=e=>{e.preventDefault();ed
 function configuration(){return {shop,level,demands:weights.slice(),gems:{...gemSelection},confirmed:true,maxLevel:Math.max(10,Math.min(60,Math.floor((+$('maxLevel').value||60)/10)*10)),seconds:Math.max(1,Math.min(86400,Number($('seconds').value)||60)),workers:Math.max(1,Math.min(32,Math.floor(+$('workers').value||4)))};}
 function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['save','load','png','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
 function applyResult(res) {
-  const proposedPath = bfs(g, g.s, g.t, blockedCells(res.shelves, res.blocks), true);
+  const proposedPath = bfs(g, g.s, g.t, blockedCells(res.shelves, res.blocks));
   if (!proposedPath || proposedPath.length !== res.path.length ||
       proposedPath.some((cell, index) => cell !== res.path[index])) throw Error('结果路径验证失败');
   if (measure(g, proposedPath, res.shelves, gemEffects.facet).sales !== res.score)
