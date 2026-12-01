@@ -18,7 +18,6 @@ from .solver import LEVELS, graph, shelf_upgrade_costs, solve_joint
 
 WEB_DIR = Path(__file__).with_name('web')
 JSON_TYPE = 'application/json; charset=utf-8'
-JOB_ROUTE = '/api/job/'
 
 
 class PlannerServer(ThreadingHTTPServer):
@@ -157,8 +156,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(200, self.server.scripts[route], 'text/javascript; charset=utf-8')
         elif route == '/api/health':
             self.send_json(200, {'ortools': importlib.util.find_spec('ortools') is not None})
-        elif route.startswith(JOB_ROUTE):
-            result = self.server.job_snapshot(route[len(JOB_ROUTE):])
+        elif route.startswith('/api/job/'):
+            result = self.server.job_snapshot(route.removeprefix('/api/job/'))
             self.send_json(200, result) if result else self.send_json(404, {'error': '任务不存在'})
         else:
             self.send_json(404, {'error': 'not found'})
