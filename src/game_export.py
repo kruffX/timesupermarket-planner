@@ -1,12 +1,17 @@
-"""Convert a validated editor layout to the game's scene preset format."""
+"""Translate between editor layouts and the game's scene preset format."""
 import time
 
 from .shelf_gems import NO_GEMS, resolve_gems
-from .solver import bfs, graph, layout_occupancy
+from .solver import SIZES, bfs, graph, layout_occupancy
 
 GAME_DIRECTIONS = (1, 2, 3, 0)
 BARRIER_TEMPLATE = 20030
 PRESET_SLOT_COUNT = 5
+PLANNER_FIELDS = 'timeSupermarketPlanner'
+PRESET_DESCRIPTION = '设计需求 / 货架布局'
+PRESET_ICON = 'icon/室内装饰/20030'
+IMPORT_HINT = '只能导入本系统导出的游戏预设来查看布局，当前支持十级档货架和统一宝石配置。'
+GEM_FIELDS = {'facet': 'nGemID_MultiFacet', 'capacity': 'nGemID_Capacity', 'sell': 'nGemID_SellCount'}
 CELL_ORDER = {
     (1, 1): ((0, 0),),
     (2, 1): ((0, 1), (0, 0)),
@@ -31,12 +36,34 @@ def preset_doodad(template_id, level, direction, positions, coord, gems=NO_GEMS)
     }
 
 
+def gem_ids(gems):
+    return {'facet': gems.facet_id, 'capacity': gems.capacity_id, 'sell': gems.sell_id}
+
+
+def preset_slot(slot):
+    if type(slot) is not int or not 0 <= slot < PRESET_SLOT_COUNT:
+        raise ValueError(f'槽位索引须为 0–{PRESET_SLOT_COUNT - 1} 的整数')
+    return slot
+
+
+def planner_context(value, profile):
+    if not isinstance(value, dict):
+        return {}
+    result = {}
+    demands = value.get('demands')
+    if (isinstance(demands, list) and len(demands) == len(SIZES) and
+            all(n is None or (type(n) is int and 0 <= n <= 10_000_000) for n in demands)):
+        result['demands'] = demands
+    experience = value.get('praiseExp')
+    if type(experience) is int and profile and 0 <= experience < profile['threshold']:
+        result['praiseExp'] = experience
+    return result
+
+
 def export_game(data, shop, level, items, blocks, config):
     if not isinstance(config, dict):
         raise ValueError('预设配置无效')
-    slot = config.get('slot', 2)
-    if type(slot) is not int or not 0 <= slot < PRESET_SLOT_COUNT:
-        raise ValueError(f'槽位索引须为 0–{PRESET_SLOT_COUNT - 1} 的整数')
+    slot = preset_slot(config.get('slot', 2))
 
     key = f'{shop}-{level}'
     grid = data['maps'][key]
@@ -57,15 +84,91 @@ def export_game(data, shop, level, items, blocks, config):
         doodads.append(preset_doodad(shelf['cat'] + 1, shelf.get('lv', 10),
                                      GAME_DIRECTIONS[shelf['dir']], cells, coord, gems))
     doodads.extend(preset_doodad(BARRIER_TEMPLATE, 1, 3, [divmod(index, width)], coord) for index in blocks)
-    return {
+    preset = {
         'nVersion': 1,
         'szModID': '',
         'nSlotIndex': slot,
         'szName': str(config.get('name') or f'{shop}店{level}口碑'),
-        'szDesc': '设计需求 / 货架布局',
-        'szIconPath': 'icon/室内装饰/20030',
+        'szDesc': PRESET_DESCRIPTION,
+        'szIconPath': PRESET_ICON,
         'nSceneID': shop,
         'nScenePraise': level,
         'nCreateTime': int(time.time()),
         'doodadLayoutDataList': doodads,
     }
+    profile = data.get('demand', {}).get(key, {}).get('experience')
+    preset[PLANNER_FIELDS] = {'version': 1, **planner_context(config.get('planner'), profile)}
+    return preset
+
+
+def import_game(data, preset):
+    try:
+        return _decode_preset(data, preset)
+    except (ValueError, KeyError, TypeError, IndexError) as error:
+        raise ValueError(f'{IMPORT_HINT}（{error}）') from error
+
+
+def _decode_preset(data, preset):
+    if (not isinstance(preset, dict) or type(preset.get('nVersion')) is not int or preset['nVersion'] != 1
+            or not isinstance(preset.get('doodadLayoutDataList'), list) or preset.get('szModID')):
+        raise ValueError('请选择普通模式的第 1 版游戏预设 JSON')
+    context = preset.get(PLANNER_FIELDS)
+    if context is not None:
+        if not isinstance(context, dict) or type(context.get('version')) is not int or context['version'] != 1:
+            raise ValueError('工作台预设版本不支持')
+    elif preset.get('szDesc') != PRESET_DESCRIPTION or preset.get('szIconPath') != PRESET_ICON:
+        raise ValueError('没有找到本系统的预设标记')
+    shop, level = preset.get('nSceneID'), preset.get('nScenePraise')
+    key = f'{shop}-{level}'
+    if type(shop) is not int or type(level) is not int or key not in data['maps']:
+        raise ValueError('预设的店铺或口碑在当前 Settings 中不存在')
+    slot = preset_slot(preset.get('nSlotIndex'))
+    coord = data['coords'][key]
+    height, width, flat, _, neighbors, start, finish = graph(data['maps'][key])
+    catalog = data.get('gems', {})
+    items, blocks = [], []
+    gems = None
+    for doodad in preset['doodadLayoutDataList']:
+        if not isinstance(doodad, dict):
+            raise ValueError('预设中有无效的摆件')
+        template, direction = doodad.get('nTemplateID'), doodad.get('eDirection')
+        if type(template) is not int or (not 1 <= template <= len(SIZES) and template != BARRIER_TEMPLATE):
+            raise ValueError('预设含不支持的摆件')
+        if type(direction) is not int or direction not in GAME_DIRECTIONS:
+            raise ValueError('预设中的摆件方向无效')
+        positions = doodad.get('cellPositions')
+        if not isinstance(positions, list) or not 1 <= len(positions) <= 4:
+            raise ValueError('预设中的摆件占地无效')
+        occupied = set()
+        for cell in positions:
+            if not isinstance(cell, dict) or type(cell.get('x')) is not int or type(cell.get('y')) is not int:
+                raise ValueError('预设中的摆件坐标无效')
+            row, col = coord['x'] - cell['x'], coord['y'] - cell['y']
+            if not (0 <= row < height and 0 <= col < width):
+                raise ValueError('预设中的摆件超出地图边界')
+            occupied.add((row, col))
+        top, left = min(r for r, _ in occupied), min(c for _, c in occupied)
+        h, w = max(r for r, _ in occupied) - top + 1, max(c for _, c in occupied) - left + 1
+        if len(occupied) != len(positions) or h * w != len(positions):
+            raise ValueError('预设中的摆件占地不是完整矩形')
+        index = top * width + left
+        if template == BARRIER_TEMPLATE:
+            if len(positions) != 1 or direction != 3 or doodad.get('nLevel') != 1:
+                raise ValueError('预设中的路障规格不符')
+            blocks.append(index)
+            continue
+        loadout = resolve_gems(catalog, {slot: doodad.get(field, 0) for slot, field in GEM_FIELDS.items()})
+        if gems is not None and gems != loadout:
+            raise ValueError('货架的宝石配置不一致')
+        gems = loadout
+        category = template - 1
+        items.append(dict(i=index, w=w, h=h, k=SIZES[category], cat=category,
+                          dir=GAME_DIRECTIONS.index(direction), lv=doodad.get('nLevel')))
+
+    used = layout_occupancy(height, width, flat, items, blocks)
+    if not items or not bfs(neighbors, start, finish, used):
+        raise ValueError('预设需要至少一件货架和连通的购物路线')
+    profile = data.get('demand', {}).get(key, {}).get('experience')
+    return dict(shop=shop, level=level, items=items, blocks=blocks, gems=gem_ids(gems),
+                slot=slot, name=preset.get('szName') if isinstance(preset.get('szName'), str) else '',
+                **planner_context(context, profile))
