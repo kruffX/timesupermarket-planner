@@ -1,0 +1,92 @@
+:root {
+  color-scheme: light;
+  --page: #edf2f1;
+  --panel: #fff;
+  --text: #263b40;
+  --muted: #586b62;
+  --line: #dae4df;
+  --control-line: #71867c;
+  --control: #fff;
+  --hover: #eff8f4;
+  --surface: #f3f7f5;
+  --metric: #f7faf8;
+  --badge: #edf4f0;
+  --table-line: #edf1ee;
+  --primary: #196b60;
+  --primary-hover: #15564d;
+  --primary-text: #fff;
+  --accent-text: #174f48;
+  --selected: #e2f3ec;
+  --selected-line: #338d75;
+  --selected-text: #145f4b;
+  --success: #166b52;
+  --warning: #8a4c15;
+  --focus: #197965;
+  --dot-grid: #cfdcd6;
+  --shade: #182f2d66;
+  --path-swatch: #f4d16f;
+  --space-swatch: #9ad7df;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #101817;
+  --panel: #192422;
+  --text: #e5efea;
+  --muted: #a9bdb4;
+  --line: #354943;
+  --control-line: #647e72;
+  --control: #23332f;
+  --hover: #2e413b;
+  --surface: #22312c;
+  --metric: #202e2a;
+  --badge: #2a4339;
+  --table-line: #30443c;
+  --primary: #80c9b1;
+  --primary-hover: #a3dfca;
+  --primary-text: #102923;
+  --accent-text: #abe5d0;
+  --selected: #29473e;
+  --selected-line: #83c4ae;
+  --selected-text: #c8ecdf;
+  --success: #9be1c2;
+  --warning: #f0b979;
+  --focus: #9ae0c7;
+  --dot-grid: #334740;
+  --shade: #060b0ac0;
+  --path-swatch: #dbaf60;
+  --space-swatch: #81bcc2;
+}
+
+:root { color: var(--text); background: var(--page); }
+button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.header-actions { display: flex; align-items: center; gap: 12px; }
+.theme-control { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); }
+.theme-control select { font-size: 12px; }
+.shortfall { color: var(--warning); }
+.path-swatch { background: var(--path-swatch); }
+.space-swatch { background: var(--space-swatch); }
+dialog #cancelExport { flex: 0 0 auto; white-space: nowrap; }
+#mGold { font-size: 17px; overflow-wrap: anywhere; }
+
+@media (min-width: 1051px), (max-width: 650px) {
+  .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 650px) {
+  header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    height: auto;
+    padding: 10px 12px;
+  }
+  header h1 { font-size: 17px; }
+  .header-actions { display: contents; }
+  .header-actions .toolbar { grid-column: 1 / -1; grid-row: 2; }
+  .theme-control { grid-column: 2; grid-row: 1; }
+}

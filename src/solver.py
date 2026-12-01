@@ -253,10 +253,28 @@ def validate_result(grid,path,items,blocks,demands,sales,max_level,*,gems=NO_GEM
 
 
 def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,register_solver,seed=None,
-                *,upgrade_gold,gems=NO_GEMS,stocks=None):
+                *,upgrade_gold,gems=NO_GEMS,stocks=None,incumbent=None,search_round=0):
     from ortools.sat.python import cp_model
     start=time.monotonic();H,W,flat,floor,adj,s,t=graph(grid);K=len(floor)
     if max_level not in LEVELS:raise ValueError('等级上限必须是10的倍数')
+    best = None
+
+    def record_result(path, items, blocks):
+        nonlocal best
+        faces, capacity = validate_result(grid, path, items, blocks, demands, sales, max_level, gems=gems, stocks=stocks)
+        cost = sum(upgrade_gold[shelf['lv'] - 1] for shelf in items)
+        level_sum = sum(shelf['lv'] for shelf in items)
+        best = dict(path=path, shelves=items, blocks=blocks, contacts=faces, capacity=capacity,
+                    score=sum(faces), levelSum=level_sum, shelfCount=len(items), avgLevel=level_sum/len(items),
+                    upgradeGold=cost, elapsed=time.monotonic()-start, optimal=False)
+        report(best)
+
+    if incumbent is not None:
+        record_result(incumbent['path'], incumbent['shelves'], incumbent['blocks'])
+        seed = best['path']
+    if stop.is_set():
+        return 'STOPPED', best
+
     allowed=[lv for lv in LEVELS if lv<=max_level]
     m=cp_model.CpModel();x={i:m.NewBoolVar(f'p{i}') for i in floor};m.Add(x[s]==1);m.Add(x[t]==1)
     ids={v:i for i,v in enumerate(floor)};arcs=[];edge={}
@@ -272,7 +290,7 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
     cover=defaultdict(list);groups=defaultdict(list);placements=[]
     placements_on_map = candidates(grid, demands, gems.faces)
     for j,(a,cells,near) in enumerate(placements_on_map):
-        if stop.is_set():return 'STOPPED',None
+        if stop.is_set():return 'STOPPED',best
         z = m.NewBoolVar(f'z{j}')
         by_count = []
         if len(near) == 1:
@@ -381,10 +399,7 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
             m.AddHint(var, result['capacity'][k])
         m.AddHint(T, result['score'])
 
-    best=None
-
     def save_result(path, items):
-        nonlocal best
         cost = sum(upgrade_gold[a['lv'] - 1] for a in items)
         if best is not None and cost >= best['upgradeGold']:
             return
@@ -401,12 +416,7 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
             return True
 
         path, blocks = trim_barriers(adj, path, occupied, usable)
-        faces,cap=validate_result(grid,path,items,blocks,demands,sales,max_level,gems=gems,stocks=stocks)
-        level_sum = sum(a['lv'] for a in items)
-        best = dict(path=path, shelves=items, blocks=sorted(blocks), contacts=faces, capacity=cap,
-                    score=sum(faces), levelSum=level_sum, shelfCount=len(items), avgLevel=level_sum/len(items),
-                    upgradeGold=cost, elapsed=time.monotonic()-start, optimal=False)
-        report(best)
+        record_result(path, items, blocks)
 
     def extract(cb):
         path=[s];u=s
@@ -461,7 +471,7 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
         for route_seed in (12, 29, 101, 321):
             if stop.is_set() or time.monotonic() >= route_deadline:
                 break
-            path = extend_route(adj, direct, bfs, contact_bound, route_deadline, stop, route_seed)
+            path = extend_route(adj, direct, bfs, contact_bound, route_deadline, stop, route_seed + 307 * search_round)
             paths[tuple(path)] = path
         probes = []
         for path in paths.values():
@@ -489,8 +499,8 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
                                       lambda items: save_result(path, items), max_gold=max_gold)
 
             improve_routes(adj, bfs, lambda shelf: contact_cells(H, W, shelf, gems.faces), max_level, lambda: best,
-                           try_repair, repair_deadline, stop)
-    elif seed and remaining >= 3 and not stop.is_set():
+                           try_repair, repair_deadline, stop, seed=search_round)
+    elif incumbent is None and seed and remaining >= 3 and not stop.is_set():
         deadline = now + min(5, remaining * .15)
         alternative = detour_route(adj, direct, gems, min(deadline, now + .12), stop) if direct else seed
         routes = [seed]
@@ -548,7 +558,11 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
             m.Add(cost <= best['upgradeGold'] - total_lower_gold + lower)
 
     if not stop.is_set() and time.monotonic()-start<seconds:
-        solver=cp_model.CpSolver();solver.parameters.max_time_in_seconds=max(.01,seconds-(time.monotonic()-start));solver.parameters.num_search_workers=workers;register_solver(solver)
+        solver = cp_model.CpSolver()
+        solver.parameters.max_time_in_seconds = max(.01, seconds - (time.monotonic() - start))
+        solver.parameters.num_search_workers = workers
+        solver.parameters.random_seed += search_round
+        register_solver(solver)
         if not stop.is_set():
             status=solver.Solve(m,Callback());status_name=solver.StatusName(status)
             if status == cp_model.MODEL_INVALID:

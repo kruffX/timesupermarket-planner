@@ -117,6 +117,28 @@ class Tests(unittest.TestCase):
         self.assertEqual(result['upgradeGold'], expected)
 
     @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
+    def test_continued_solve_preserves_incumbent_on_stop_and_can_improve_it(self):
+        grid = [[2, 0, 3], [0, 0, 0]]
+        desired = [20] + [0] * 8
+        shelf = dict(i=4, w=1, h=1, k='1x1', cat=0, dir=0, lv=20)
+        incumbent = dict(path=[0, 1, 2], shelves=[shelf], blocks=[])
+        reports = []
+        stop = threading.Event()
+        stop.set()
+        status, result = solve_joint(grid, desired, SALES, 60, 1, 1, reports.append, stop,
+                                     lambda _: None, upgrade_gold=UPGRADE_GOLD, incumbent=incumbent, search_round=1)
+        self.assertEqual(status, 'STOPPED')
+        self.assertEqual(result['upgradeGold'], UPGRADE_GOLD[19])
+        self.assertEqual(result['shelves'], [shelf])
+        stop.clear()
+        reports.clear()
+        status, result = solve_joint(grid, desired, SALES, 60, 1, 1, reports.append, stop,
+                                     lambda _: None, upgrade_gold=UPGRADE_GOLD, incumbent=incumbent, search_round=2)
+        self.assertEqual(reports[0]['upgradeGold'], UPGRADE_GOLD[19])
+        self.assertEqual(status, 'OPTIMAL')
+        self.assertEqual(result['upgradeGold'], 2 * UPGRADE_GOLD[9])
+
+    @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
     def test_joint_search_improves_a_feasible_fixed_route(self):
         grid = [[2, 0, 3], [0, 0, 0]]
         longer_route = [0, 3, 4, 5, 2]
