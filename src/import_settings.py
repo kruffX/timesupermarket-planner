@@ -10,7 +10,7 @@ from math import ceil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .game_demand import peak_demands
+from .game_demand import demand_profile, demands_at_experience
 from .paths import LOCAL_DATA_DIR, maps_path
 from .shelf_gems import gem_catalog
 from .solver import NAMES, bfs, graph
@@ -128,8 +128,10 @@ def build_data(read):
                 'customer': row['Remark1'], 'count': count,
             }
             row = praise[level]
-            entry['peak'] = peak_demands(entry, previous, int(row['praiseUpgradeExp']),
-                                         float(row['praiseUpgradeExpRatio']))
+            profile = demand_profile(entry, previous, int(row['praiseUpgradeExp']),
+                                     float(row['praiseUpgradeExpRatio']))
+            entry['experience'] = profile
+            entry['peak'] = demands_at_experience(profile, profile['threshold'] - 1)
             data['demand'][f'{shop}-{level}'] = entry
             previous = entry
     return data
