@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .game_export import export_game
+from .game_export import export_game, import_game
 from .paths import maps_path
 from .shelf_gems import resolve_gems
 from .solver import LEVELS, graph, shelf_upgrade_costs, solve_joint
@@ -204,11 +204,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             route = urlsplit(self.path).path
-            if route not in ('/api/export', '/api/stop', '/api/solve'):
+            if route not in ('/api/import', '/api/export', '/api/stop', '/api/solve'):
                 self.send_json(404, {'error': 'not found'})
                 return
             data = self.read_json()
-            if route == '/api/export':
+            if route == '/api/import':
+                self.send_json(200, import_game(self.server.data, data))
+            elif route == '/api/export':
                 preset = export_game(self.server.data, int(data['shop']), int(data['level']),
                                      data['items'], data['blocks'], data['config'])
                 self.send_json(200, preset)

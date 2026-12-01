@@ -5,6 +5,7 @@ let g,grid,shop=1,level=1,items=[],blocks=new Set(),path=[],candidate=new Set(),
 const cats=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器'],icons=['🍎','🥤','🥬','🧴','🏀','💻','💎','👕','📺'],sizes=['1x1','1x1','1x1','1x2','1x2','1x2','1x2','1x2','2x2'],palette=['#e9a293','#82b8d8','#a9cb8b','#e2bd88','#dba36d','#97afce','#c5a9db','#dcb4c8','#a6b6b4'];
 const canvas=$('canvas'),ctx=canvas.getContext('2d'),TOOL=[['select','↖','选择'],...cats.map((c,i)=>['cat'+i,icons[i],c+' '+sizes[i].replace('x','×')]),['block','▧','阻挡物'],['erase','✕','删除']];let jobId=null,weights=[];const saleTable=data.shelfLevels.map(x=>x.sell),upgradeGold=data.upgradeGold;
 let praiseExp = null;
+let presetIdentity = null;
 let continuation = null;
 const JOB_KEY = 'timesupermarket-planner-job';
 const CONTINUATION_KEY = 'timesupermarket-planner-continuation';
@@ -110,9 +111,9 @@ for(let i=1;i<=7;i++)$('shop').add(new Option(i+' 店',i));for(let i=1;i<=13;i++
 for(let [id,icon,label] of TOOL){let b=document.createElement('button');b.className='tool';b.dataset.tool=id;b.innerHTML=`<span class="ico">${icon}</span>${label}`;b.onclick=()=>setTool(id);$('tools').append(b);}
 function setTool(t){tool=t;selected=null;for(let b of $('tools').children)b.classList.toggle('sel',b.dataset.tool===t);draw();updateStats();}
 function message(s=''){$('message').textContent=s;}
-function snapshot(){return {items:items.map(a=>({...a})),blocks:[...blocks],gems:{...gemSelection}};}
+function snapshot(){return {items:items.map(a=>({...a})),blocks:[...blocks],gems:{...gemSelection},preset:presetIdentity};}
 function remember(){history.push(snapshot());if(history.length>50)history.shift();$('undo').disabled=false;}
-function restore(s){setGems(s.gems);items=s.items.map(a=>({...a}));blocks=new Set(s.blocks);selected=null;refresh();}
+function restore(s){setGems(s.gems);items=s.items.map(a=>({...a}));blocks=new Set(s.blocks);presetIdentity=s.preset ?? null;selected=null;refresh();}
 function setContinuation(session) {
   continuation = session;
   $('solve').textContent = session ? '继续求解' : '开始求解';
@@ -127,7 +128,7 @@ function clearStatus(text = '手动布局 · 尚未进行最优性证明。') {
   $('progress').style.width = '0';
   $('log').textContent = '';
 }
-function loadMap(s,l){if(running)stop();shop=s;level=l;$('shop').value=s;$('level').value=l;grid=data.maps[`${s}-${l}`];g=graph(grid);items=[];blocks=new Set();history=[];selected=null;hover=-1;let rows=g.floor.map(i=>Math.floor(i/g.W)),cols=g.floor.map(i=>i%g.W);bounds={r0:Math.max(0,Math.min(...rows)-1),r1:Math.min(g.H-1,Math.max(...rows)+1),c0:Math.max(0,Math.min(...cols)-1),c1:Math.min(g.W-1,Math.max(...cols)+1)};$('mapInfo').textContent=`原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length-2} 格`;$('boardTitle').textContent=`${s} 店 · ${l} 口碑`;$('undo').disabled=true;clearStatus('尚未运行自动求解。');setExperienceDemands();refresh();fit();message();}
+function loadMap(s,l){if(running)stop();shop=s;level=l;$('shop').value=s;$('level').value=l;grid=data.maps[`${s}-${l}`];g=graph(grid);items=[];blocks=new Set();presetIdentity=null;history=[];selected=null;hover=-1;let rows=g.floor.map(i=>Math.floor(i/g.W)),cols=g.floor.map(i=>i%g.W);bounds={r0:Math.max(0,Math.min(...rows)-1),r1:Math.min(g.H-1,Math.max(...rows)+1),c0:Math.max(0,Math.min(...cols)-1),c1:Math.min(g.W-1,Math.max(...cols)+1)};$('mapInfo').textContent=`原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length-2} 格`;$('boardTitle').textContent=`${s} 店 · ${l} 口碑`;$('undo').disabled=true;clearStatus('尚未运行自动求解。');setExperienceDemands();refresh();fit();message();}
 function occupied(){let m=new Map();for(let a of items)for(let i of footprint(g,a))m.set(i,a);return m;}
 function blockedCells(shelves, obstacles) {
   const used = new Set(obstacles);
@@ -318,7 +319,7 @@ function searchKey(config) {
   const {shop, level, praiseExp, demands, gems, maxLevel} = config;
   return JSON.stringify([shop, level, praiseExp, demands, gems.facet, gems.capacity, gems.sell, maxLevel]);
 }
-function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['save','load','png','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
+function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['gameImport','png','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
 function applyResult(res) {
   const proposedPath = bfs(g, g.s, g.t, blockedCells(res.shelves, res.blocks));
   if (!proposedPath || proposedPath.length !== res.path.length ||
@@ -490,26 +491,30 @@ async function stop() {
 }
 function download(content,name,type){let url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function filePrefix(){return `shop_${shop}_level_${level}`;}
-$('save').onclick = () => download(
-  JSON.stringify({format: LAYOUT_FORMAT, shop, level, praiseExp, demands: weights.slice(), ...snapshot()}, null, 2),
-  filePrefix() + '.json', 'application/json',
-);
-$('load').onclick = () => $('file').click();
+$('gameImport').onclick = () => $('file').click();
+let importRequest = 0;
 $('file').onchange = async () => {
   const file = $('file').files[0];
   if (!file) return;
+  const request = ++importRequest;
   try {
-    const layout = parseLayoutFile(JSON.parse(await file.text()), data.maps, sizes);
-    if (running) return;
+    const contents = JSON.parse(await file.text());
+    const legacy = typeof contents?.format === 'string';
+    const layout = legacy ? parseLayoutFile(contents, data.maps, sizes) : await api('/api/import', contents);
+    if (running || request !== importRequest) return;
     setGems(layout.gems);
     loadMap(layout.shop, layout.level);
     setExperienceDemands(layout.praiseExp, layout.demands, layout.demands ? '从布局恢复的设计需求。' : undefined);
-    restore(layout);
-    clearStatus('已读取布局（旧版非十级档货架已向上取整）。');
+    restore({...layout, preset: legacy ? null : {slot: layout.slot, name: layout.name}});
+    clearStatus(legacy ? '已导入旧版工作台布局。' : '已导入游戏预设，评价和统计按当前布置计算。');
   } catch (error) {
-    message('读取失败：' + error.message);
+    if (request === importRequest) {
+      const detail = error.message.startsWith('只能导入本系统') ? error.message
+        : '只能导入本系统导出的游戏预设或旧版工作台布局。' + error.message;
+      message('导入失败：' + detail);
+    }
   } finally {
-    $('file').value = '';
+    if (request === importRequest) $('file').value = '';
   }
 };
 $('png').onclick=()=>{hover=-1;draw();let a=document.createElement('a');a.href=canvas.toDataURL('image/png');a.download=filePrefix()+'.png';a.click();};
@@ -530,5 +535,39 @@ $('praiseExpInput').onchange = event => {
   }
   changeExperience(input.valueAsNumber);
 };
-$('gameExport').onclick=()=>{$('presetName').value=`${shop}店${level}口碑-升级金币优化`;$('confirmExport').checked=false;$('exportInfo').textContent=`自动坐标偏移 (${data.coords[`${shop}-${level}`].x}, ${data.coords[`${shop}-${level}`].y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;$('exportRouteWarning').hidden = !path.length || Boolean(bfs(g,g.s,g.t,blockedCells(items,blocks),true));$('exportDialog').showModal();};$('cancelExport').onclick=()=>$('exportDialog').close();$('doExport').onclick=async()=>{if(!$('confirmExport').checked){$('exportInfo').textContent='请先确认导出参数。';return;}if (!$('slot').validity.valid || !Number.isInteger($('slot').valueAsNumber)) {$('exportInfo').textContent='槽位索引须为 0–4 的整数。';return;}try{let d=await api('/api/export',{shop,level,items,blocks:[...blocks],config:{slot:$('slot').valueAsNumber,name:$('presetName').value,gems:{...gemSelection}}});download(JSON.stringify(d,null,2),`layout_${d.nSlotIndex}.json`,'application/json');$('exportDialog').close();}catch(e){$('exportInfo').textContent='导出失败：'+e.message;}};
+$('gameExport').onclick = () => {
+  $('presetName').value = presetIdentity?.name || `${shop}店${level}口碑-升级金币优化`;
+  $('slot').value = presetIdentity?.slot ?? 2;
+  $('confirmExport').checked = false;
+  const {x, y} = data.coords[`${shop}-${level}`];
+  $('exportInfo').textContent = `自动坐标偏移 (${x}, ${y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;
+  $('exportRouteWarning').hidden = !path.length || Boolean(bfs(g, g.s, g.t, blockedCells(items, blocks), true));
+  $('exportDialog').showModal();
+};
+$('cancelExport').onclick = () => $('exportDialog').close();
+$('doExport').onclick = async () => {
+  if (!$('confirmExport').checked) {
+    $('exportInfo').textContent = '请先确认导出参数。';
+    return;
+  }
+  const slot = $('slot');
+  if (!slot.validity.valid || !Number.isInteger(slot.valueAsNumber)) {
+    $('exportInfo').textContent = '槽位索引须为 0–4 的整数。';
+    return;
+  }
+  try {
+    const config = {
+      slot: slot.valueAsNumber,
+      name: $('presetName').value,
+      gems: {...gemSelection},
+      planner: {praiseExp, demands: weights.slice()},
+    };
+    const preset = await api('/api/export', {shop, level, items, blocks: [...blocks], config});
+    presetIdentity = {slot: preset.nSlotIndex, name: preset.szName};
+    download(JSON.stringify(preset, null, 2), `layout_${preset.nSlotIndex}.json`, 'application/json');
+    $('exportDialog').close();
+  } catch (error) {
+    $('exportInfo').textContent = '导出失败：' + error.message;
+  }
+};
 $('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});if (!resumeJob()) loadMap(1,1);setTool('select');api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));
