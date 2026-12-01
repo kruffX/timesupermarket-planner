@@ -7,6 +7,7 @@ from itertools import accumulate
 from math import ceil, lcm
 import time
 from .shelf_gems import NO_GEMS
+from .warm_start import extend_route, fixed_placements, route_rank, solve_fixed_route
 
 NAMES=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器']
 SIZES=['1x1']*3+['1x2']*5+['2x2']
@@ -253,29 +254,30 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
         for v in adj[u]:
             if u<v:m.Add(x[u]+x[v]<=1+edge.get((u,v),0)+edge.get((v,u),0))
     cover=defaultdict(list);groups=defaultdict(list);placements=[]
-    for j,(a,cells,near) in enumerate(candidates(grid,demands,gems.faces)):
+    placements_on_map = candidates(grid, demands, gems.faces)
+    for j,(a,cells,near) in enumerate(placements_on_map):
         if stop.is_set():return 'STOPPED',None
         z = m.NewBoolVar(f'z{j}')
+        by_count = []
         if len(near) == 1:
             m.AddImplication(z, x[near[0]])
             groups[a['k'], 1].append(z)
         else:
             hits = sum(x[v] for v in near)
-            by_count = []
             for count in range(1, len(near) + 1):
                 selected = m.NewBoolVar(f'hits{j}_{count}')
                 m.Add(hits == count).OnlyEnforceIf(selected)
                 groups[a['k'], count].append(selected)
                 by_count.append(selected)
             m.Add(sum(by_count) == z)
-        placements.append((a,z,near))
+        placements.append((a,z,near,by_count))
         for v in cells:cover[v].append(z)
     for u in floor:
         if cover[u]:m.Add(sum(cover[u])+x[u]<=1)
     # Assign category/level in aggregate, not for every placement: identical geometry is interchangeable.
     # Aggregate identical geometry by category, effective contacts and actual level.
     # Only allow layouts in which no individual shelf can be removed while still meeting its category demand.
-    counts={};levels={}
+    counts={};levels={};used_levels={};category_capacity={}
     max_contacts = gems.contact_upper_bound(K)
     options_by_shape = defaultdict(dict)
     for shape, f in sorted(groups):
@@ -310,9 +312,11 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
             counts[k,f]=m.NewIntVar(0,min(K,d),f'n{k}_{f}');m.Add(counts[k,f]==sum(vs))
         max_contribution = max(supply for supply, _ in options.values())
         cap=m.NewIntVar(d,d+max_contribution-1,f'cap{k}');m.Add(cap==sum(terms))
+        category_capacity[k] = cap
         for key, n in category_vars.items():
             contribution, _ = options[key]
             use=m.NewBoolVar('used_'+n.Name());m.Add(n>=1).OnlyEnforceIf(use);m.Add(n==0).OnlyEnforceIf(use.Not());m.Add(cap<=d+contribution-1).OnlyEnforceIf(use)
+            used_levels[(k, *key)] = use
         category_contacts = sum(f*n for (kk,f),n in counts.items() if kk == k)
         category_max = max_contacts - total_min_contacts + min_contacts[k]
         m.Add(category_contacts >= min_contacts[k])
@@ -337,29 +341,60 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
         for u in floor:m.AddHint(x[u],int(u in p))
         for uv,e in edge.items():m.AddHint(e,int(uv in se))
 
+    def hint_layout(result):
+        hint_route(result['path'])
+        path_cells = set(result['path'])
+        selected = {(a['i'], a['w'], a['h'], a['dir']): a for a in result['shelves']}
+        assigned = defaultdict(int)
+        by_category = defaultdict(int)
+        for a, var, near, by_count in placements:
+            shelf = selected.get((a['i'], a['w'], a['h'], a['dir']))
+            hits = sum(cell in path_cells for cell in near) if shelf else 0
+            m.AddHint(var, int(hits > 0))
+            for f, hit_var in enumerate(by_count, 1):
+                m.AddHint(hit_var, int(f == hits))
+            if shelf:
+                assigned[shelf['cat'], hits, shelf['lv']] += 1
+                by_category[shelf['cat'], hits] += 1
+        for key, var in levels.items():
+            m.AddHint(var, assigned[key])
+            m.AddHint(used_levels[key], int(assigned[key] > 0))
+        for key, var in counts.items():
+            m.AddHint(var, by_category[key])
+        for k, var in category_capacity.items():
+            m.AddHint(var, result['capacity'][k])
+        m.AddHint(T, result['score'])
+
     best=None
+
+    def save_result(path, items):
+        nonlocal best
+        cost = sum(upgrade_gold[a['lv'] - 1] for a in items)
+        if best is not None and cost >= best['upgradeGold']:
+            return
+        occ={i for a in items for i in footprint(W,a)};blocks=set(floor)-set(path)-occ
+        faces,cap=validate_result(grid,path,items,blocks,demands,sales,max_level,gems=gems,stocks=stocks)
+        level_sum = sum(a['lv'] for a in items)
+        best = dict(path=path, shelves=items, blocks=sorted(blocks), contacts=faces, capacity=cap,
+                    score=sum(faces), levelSum=level_sum, shelfCount=len(items), avgLevel=level_sum/len(items),
+                    upgradeGold=cost, elapsed=time.monotonic()-start, optimal=False)
+        report(best)
+
     def extract(cb):
         path=[s];u=s
         while u!=t:
             u=next(v for v in adj[u] if (u,v) in edge and cb.Value(edge[u,v]));path.append(u)
         buckets=defaultdict(list);path_cells=set(path)
-        for a,z,near in placements:
+        for a,z,near,_ in placements:
             if cb.Value(z):buckets[a['k'],sum(v in path_cells for v in near)].append(a)
         items=[]
         for (k,f,lv),n in levels.items():
             for _ in range(int(cb.Value(n))):items.append(dict(buckets[SIZES[k],f].pop(),cat=k,lv=lv))
-        occ={i for a in items for i in footprint(W,a)};blocks=set(floor)-set(path)-occ
-        faces,cap=validate_result(grid,path,items,blocks,demands,sales,max_level,gems=gems,stocks=stocks)
-        level_sum = sum(a['lv'] for a in items)
-        return dict(path=path, shelves=items, blocks=sorted(blocks), contacts=faces, capacity=cap,
-                    score=sum(faces), levelSum=level_sum, shelfCount=len(items), avgLevel=level_sum/len(items),
-                    upgradeGold=cb.Value(gold), elapsed=time.monotonic()-start, optimal=False)
+        return path, items
 
     def offer(solution):
-        nonlocal best
         if best is None or solution.Value(gold) < best['upgradeGold']:
-            best = extract(solution)
-            report(best)
+            save_result(*extract(solution))
 
     class Callback(cp_model.CpSolverSolutionCallback):
         def on_solution_callback(self):
@@ -373,7 +408,39 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
     now = time.monotonic()
     remaining = seconds - (now - start)
     hint_solver = None
-    if seed and remaining >= 3 and not stop.is_set():
+    if K >= 150 and direct and remaining >= 3 and not stop.is_set():
+        deadline = now + min(5, remaining * .15)
+        route_deadline = min(deadline, now + .35)
+        needed = defaultdict(int)
+        best_supply = defaultdict(int)
+        for cat, options in active.items():
+            shape = SIZES[cat]
+            needed[shape] += demands[cat]
+            for (hits, _), (supply, _) in options.items():
+                best_supply[shape, hits] = max(best_supply[shape, hits], supply)
+
+        def contact_bound(path):
+            return route_contact_bound(path, K, gems)
+
+        paths = {tuple(seed): seed}
+        for route_seed in (12, 29, 101, 321):
+            if stop.is_set() or time.monotonic() >= route_deadline:
+                break
+            path = extend_route(adj, direct, bfs, contact_bound, route_deadline, stop, route_seed)
+            paths[tuple(path)] = path
+        probes = []
+        for path in paths.values():
+            if contact_bound(path) >= total_min_contacts:
+                fixed = fixed_placements(placements_on_map, path)
+                probes.append((route_rank(fixed, needed, best_supply), path, fixed))
+        probes.sort(key=lambda probe: probe[0])
+        for index, (_, path, fixed) in enumerate(probes):
+            if stop.is_set() or time.monotonic() >= deadline:
+                break
+            budget = (deadline - time.monotonic()) / (len(probes) - index)
+            solve_fixed_route(fixed, SIZES, active, demands, time.monotonic() + budget, workers, stop,
+                              register_solver, lambda items, path=path: save_result(path, items))
+    elif seed and remaining >= 3 and not stop.is_set():
         deadline = now + min(5, remaining * .15)
         alternative = detour_route(adj, direct, gems, min(deadline, now + .12), stop) if direct else seed
         routes = [seed]
@@ -419,13 +486,16 @@ def solve_joint(grid,demands,sales,max_level,seconds,workers,report,stop,registe
         for i in range(len(m.Proto().variables)):
             variable = m.GetIntVarFromProtoIndex(i)
             m.AddHint(variable, hint_solver.Value(variable))
+    elif best is not None:
+        hint_layout(best)
+    elif seed:
+        hint_route(seed)
+    if best is not None:
         # Reserve the other categories' lower bounds under the validated incumbent's cost.
         m.Add(gold <= best['upgradeGold'])
         total_lower_gold = sum(lower for _, lower in costs.values())
         for cost, lower in costs.values():
             m.Add(cost <= best['upgradeGold'] - total_lower_gold + lower)
-    elif seed:
-        hint_route(seed)
 
     if not stop.is_set() and time.monotonic()-start<seconds:
         solver=cp_model.CpSolver();solver.parameters.max_time_in_seconds=max(.01,seconds-(time.monotonic()-start));solver.parameters.num_search_workers=workers;register_solver(solver)

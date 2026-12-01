@@ -3,6 +3,7 @@ from unittest.mock import patch
 from src.game_export import export_game
 from src.paths import maps_path
 from src.solver import graph,bfs,contacts,validate_result,solve_joint,shelf_upgrade_costs
+from src.warm_start import solve_fixed_route
 D=json.loads(maps_path().read_text(encoding='utf-8'));SALES=[r['sell'] for r in D['shelfLevels']]
 UPGRADE_GOLD = shelf_upgrade_costs(D['shelfLevels'])
 class Tests(unittest.TestCase):
@@ -81,6 +82,20 @@ class Tests(unittest.TestCase):
         self.assertGreater(reports[0]['upgradeGold'], result['upgradeGold'])
         self.assertEqual(status, 'OPTIMAL')
         self.assertEqual(result['path'], [0, 1, 2])
+        self.assertEqual(result['upgradeGold'], 2 * UPGRADE_GOLD[9])
+
+    @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
+    def test_large_map_reports_fixed_route_incumbent_before_joint_proof(self):
+        grid = [[2, 3] + [1] * 18, [0, 0] + [1] * 18, [1] * 20] + [[0] * 20 for _ in range(8)]
+        reports = []
+        with patch('src.solver.solve_fixed_route', wraps=solve_fixed_route) as fixed:
+            status, result = solve_joint(grid, [20] + [0] * 8, SALES, 10, 6, 1, reports.append,
+                                         threading.Event(), lambda _: None, upgrade_gold=UPGRADE_GOLD)
+        fixed.assert_called_once()
+        self.assertFalse(reports[0]['optimal'])
+        self.assertEqual(reports[0]['capacity'][0], 20)
+        self.assertEqual(status, 'OPTIMAL')
+        self.assertTrue(result['optimal'])
         self.assertEqual(result['upgradeGold'], 2 * UPGRADE_GOLD[9])
 
     @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
