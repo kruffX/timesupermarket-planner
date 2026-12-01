@@ -22,12 +22,22 @@
 
 ## 快速开始
 
-准备 Python 3。已在 Python 3.9 和 3.12 上验证。从仓库根目录运行下面的命令。随仓库提供的 [Settings.zip](data/Settings.zip) 来自《时光超市》1.0.15 的游戏安装目录，包含生成地图和需求用到的 24 个配置文件。导入器直接读取 ZIP，无需解压。
+准备 **Python 3.8 或更新版本**。先用 `python3 --version` 确认版本，再从仓库根目录运行下面的命令。随仓库提供的 [Settings.zip](data/Settings.zip) 来自《时光超市》1.0.15 的游戏安装目录，包含生成地图和需求用到的 24 个配置文件。导入器直接读取 ZIP，无需解压。
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
+python3 import_settings.py data/Settings.zip
+python3 server.py
+```
+
+如果系统的 `python3` 版本过低，可以用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装所需的 Python 并创建单独的虚拟环境。下面的命令使用 Python 3.12。
+
+```bash
+uv venv --python 3.12 .venv-uv
+source .venv-uv/bin/activate
+uv pip install -r requirements.txt
 python3 import_settings.py data/Settings.zip
 python3 server.py
 ```

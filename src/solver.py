@@ -4,7 +4,7 @@ No OR-Tools import at module load so the editor works without it.
 from collections import deque, defaultdict
 from fractions import Fraction
 from itertools import accumulate
-from math import ceil, lcm
+from math import ceil, gcd
 import time
 from .shelf_gems import NO_GEMS
 
@@ -40,7 +40,9 @@ def contact_cost_lines(options):
         slope = (v - y) / (u - x)
         if slope > 0:
             discount = slope * x - y
-            scale = lcm(slope.denominator, discount.denominator)
+            slope_denominator = slope.denominator
+            discount_denominator = discount.denominator
+            scale = slope_denominator // gcd(slope_denominator, discount_denominator) * discount_denominator
             # Every shelf satisfies scale*gold + discount*contacts >= slope*supply.
             yield scale, int(scale * discount), int(scale * slope)
 

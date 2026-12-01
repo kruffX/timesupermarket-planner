@@ -1,5 +1,6 @@
 # Python and local test environments
 .venv/
+.venv-uv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
