@@ -1,8 +1,10 @@
 import json, unittest, threading, importlib.util
 from unittest.mock import patch
-from src.game_export import export_game
+from src.game_export import BARRIER_TEMPLATE, export_game
+from src.layout_routes import trim_barriers
 from src.paths import maps_path
-from src.solver import graph,bfs,contacts,validate_result,solve_joint,shelf_upgrade_costs
+from src.shelf_gems import NO_GEMS
+from src.solver import graph,bfs,contacts,validate_result,solve_joint,shelf_upgrade_costs,path_service,shelf_service
 from src.warm_start import solve_fixed_route
 D=json.loads(maps_path().read_text(encoding='utf-8'));SALES=[r['sell'] for r in D['shelfLevels']]
 UPGRADE_GOLD = shelf_upgrade_costs(D['shelfLevels'])
@@ -45,6 +47,51 @@ class Tests(unittest.TestCase):
         status,r=solve_joint(g,[30]+[0]*8,SALES,60,10,1,lambda r:None,threading.Event(),lambda s:None,
                              upgrade_gold=UPGRADE_GOLD)
         self.assertEqual(status,'OPTIMAL');self.assertEqual(r['avgLevel'],20);self.assertEqual(r['capacity'][0],30)
+
+    @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
+    def test_first_shop_needs_no_barriers_even_when_stopped(self):
+        grid = D['maps']['1-1']
+        demands = D['demand']['1-1']['peak']
+        stop = threading.Event()
+        reports = []
+
+        def report(result):
+            reports.append(result)
+            if result['upgradeGold'] == 2 * UPGRADE_GOLD[9]:
+                stop.set()
+
+        status, result = solve_joint(grid, demands, SALES, 60, 1, 1, report, stop, lambda _: None,
+                                     upgrade_gold=UPGRADE_GOLD)
+        self.assertTrue(stop.is_set())
+        self.assertIn(status, ('STOPPED', 'OPTIMAL'))
+        self.assertEqual(result['blocks'], [])
+        self.assertEqual(reports[-2]['blocks'], [])
+        preset = export_game(D, 1, 1, result['shelves'], result['blocks'], {})
+        self.assertNotIn(BARRIER_TEMPLATE, [doodad['nTemplateID'] for doodad in preset['doodadLayoutDataList']])
+
+    def test_one_barrier_can_protect_demand_on_all_shortest_paths(self):
+        grid = [[2, 0, 0], [0, 0, 0], [0, 0, 3]]
+        shelf = dict(i=1, w=1, h=1, k='1x1', cat=0, dir=2, lv=10)
+        path = [0, 3, 4, 5, 8]
+        demands = [10] + [0] * 8
+        height, width, _, _, adj, _, _ = graph(grid)
+        service = list(shelf_service(height, width, [shelf], SALES, None, NO_GEMS))
+
+        def usable(candidate, choices):
+            if not candidate:
+                return False
+            try:
+                path_service(candidate, choices, service, demands)
+            except ValueError:
+                return False
+            return True
+
+        with self.assertRaisesRegex(ValueError, '等长路线'):
+            validate_result(grid, path, [shelf], [], demands, SALES, 60)
+        cleaned_path, barriers = trim_barriers(adj, path, {1}, usable)
+        self.assertEqual(len(barriers), 1)
+        _, supply = validate_result(grid, cleaned_path, [shelf], barriers, demands, SALES, 60)
+        self.assertEqual(supply[0], 10)
 
     @unittest.skipUnless(importlib.util.find_spec('ortools'), 'OR-Tools not installed')
     def test_one_customer_can_buy_from_four_shelves(self):
