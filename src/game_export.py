@@ -10,7 +10,7 @@ PRESET_SLOT_COUNT = 5
 PLANNER_FIELDS = 'timeSupermarketPlanner'
 PRESET_DESCRIPTION = '设计需求 / 货架布局'
 PRESET_ICON = 'icon/室内装饰/20030'
-IMPORT_HINT = '只能导入本系统导出的游戏预设来查看布局，当前支持十级档货架和统一宝石配置。'
+IMPORT_HINT = '只能导入本系统导出的游戏预设来查看布局，当前要求十级档货架，各货架对应的宝石槽配置一致。'
 GEM_FIELDS = {'facet': 'nGemID_MultiFacet', 'capacity': 'nGemID_Capacity', 'sell': 'nGemID_SellCount'}
 CELL_ORDER = {
     (1, 1): ((0, 0),),

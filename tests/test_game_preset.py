@@ -10,7 +10,11 @@ class GamePresetTests(unittest.TestCase):
             'maps': {'5-1': [[2] + [0] * 7 + [3]] + [[0] * 9 for _ in range(3)]},
             'coords': {'5-1': {'x': 59, 'y': 60}},
             'demand': {'5-1': {'experience': {'threshold': 100}}},
-            'gems': {'facet': [{'id': 9101, 'value': 2}, {'id': 9102, 'value': 4}]},
+            'gems': {
+                'facet': [{'id': 9101, 'value': 2}, {'id': 9102, 'value': 4}],
+                'capacity': [{'id': 9201, 'value': 200}],
+                'sell': [{'id': 9301, 'value': 2}],
+            },
         }
         self.items = [
             dict(i=10, w=1, h=1, k='1x1', cat=0, dir=3, lv=10),
@@ -20,11 +24,14 @@ class GamePresetTests(unittest.TestCase):
         ]
         self.blocks = [35]
         self.context = {'demands': [20] + [0] * 8, 'praiseExp': 33}
-        self.gems = {'facet': 9101, 'capacity': 0, 'sell': 0}
+        self.gems = {'facet': 9101, 'capacity': 9201, 'sell': 9301}
         config = dict(slot=4, name='回读测试', gems=self.gems, planner=self.context)
         self.preset = export_game(self.data, 5, 1, self.items, self.blocks, config)
 
     def test_round_trip_restores_geometry_gems_slot_and_targets(self):
+        for shelf in self.preset['doodadLayoutDataList'][:len(self.items)]:
+            self.assertEqual((shelf['nGemID_MultiFacet'], shelf['nGemID_Capacity'], shelf['nGemID_SellCount']),
+                             (9101, 9201, 9301))
         result = import_game(self.data, self.preset)
         self.assertEqual((result['shop'], result['level'], result['slot'], result['name']), (5, 1, 4, '回读测试'))
         self.assertEqual(result['items'], self.items)
