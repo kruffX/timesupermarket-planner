@@ -5,6 +5,9 @@ let g,grid,shop=1,level=1,items=[],blocks=new Set(),path=[],candidate=new Set(),
 const cats=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器'],icons=['🍎','🥤','🥬','🧴','🏀','💻','💎','👕','📺'],sizes=['1x1','1x1','1x1','1x2','1x2','1x2','1x2','1x2','2x2'],palette=['#e9a293','#82b8d8','#a9cb8b','#e2bd88','#dba36d','#97afce','#c5a9db','#dcb4c8','#a6b6b4'];
 const canvas=$('canvas'),ctx=canvas.getContext('2d'),TOOL=[['select','↖','选择'],...cats.map((c,i)=>['cat'+i,icons[i],c+' '+sizes[i].replace('x','×')]),['block','▧','阻挡物'],['erase','✕','删除']];let jobId=null,weights=[];const saleTable=data.shelfLevels.map(x=>x.sell),upgradeGold=data.upgradeGold;
 let praiseExp = null;
+let continuation = null;
+const JOB_KEY = 'timesupermarket-planner-job';
+const CONTINUATION_KEY = 'timesupermarket-planner-continuation';
 
 function demandEntry() {
   return data.demand[`${shop}-${level}`];
@@ -110,7 +113,20 @@ function message(s=''){$('message').textContent=s;}
 function snapshot(){return {items:items.map(a=>({...a})),blocks:[...blocks],gems:{...gemSelection}};}
 function remember(){history.push(snapshot());if(history.length>50)history.shift();$('undo').disabled=false;}
 function restore(s){setGems(s.gems);items=s.items.map(a=>({...a}));blocks=new Set(s.blocks);selected=null;refresh();}
-function clearStatus(text='手动布局 · 尚未进行最优性证明。'){$('status').textContent=text;$('status').className='status';$('progress').style.width='0';$('log').textContent='';}
+function setContinuation(session) {
+  continuation = session;
+  $('solve').textContent = session ? '继续求解' : '开始求解';
+  if (session) sessionStorage.setItem(CONTINUATION_KEY, JSON.stringify(session));
+  else sessionStorage.removeItem(CONTINUATION_KEY);
+}
+
+function clearStatus(text = '手动布局 · 尚未进行最优性证明。') {
+  setContinuation(null);
+  $('status').textContent = text;
+  $('status').className = 'status';
+  $('progress').style.width = '0';
+  $('log').textContent = '';
+}
 function loadMap(s,l){if(running)stop();shop=s;level=l;$('shop').value=s;$('level').value=l;grid=data.maps[`${s}-${l}`];g=graph(grid);items=[];blocks=new Set();history=[];selected=null;hover=-1;let rows=g.floor.map(i=>Math.floor(i/g.W)),cols=g.floor.map(i=>i%g.W);bounds={r0:Math.max(0,Math.min(...rows)-1),r1:Math.min(g.H-1,Math.max(...rows)+1),c0:Math.max(0,Math.min(...cols)-1),c1:Math.min(g.W-1,Math.max(...cols)+1)};$('mapInfo').textContent=`原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length-2} 格`;$('boardTitle').textContent=`${s} 店 · ${l} 口碑`;$('undo').disabled=true;clearStatus('尚未运行自动求解。');setExperienceDemands();refresh();fit();message();}
 function occupied(){let m=new Map();for(let a of items)for(let i of footprint(g,a))m.set(i,a);return m;}
 function blockedCells(shelves, obstacles) {
@@ -124,9 +140,9 @@ function rounded(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r)
 function line(x1,y1,x2,y2,col,width=1){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=col;ctx.lineWidth=width;ctx.stroke();ctx.lineWidth=1;}
 function text(t,x,y,size,color='#27423d',weight='500'){ctx.font=`${weight} ${size}px sans-serif`;ctx.fillStyle=color;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,x,y);}
 function xy(i){return [(i%g.W-bounds.c0)*zoom,(Math.floor(i/g.W)-bounds.r0)*zoom];}
-function door(x,y,entry){let z=zoom,c=entry?'#267c5c':'#b56243';rounded(x+z*.12,y+z*.09,z*.76,z*.82,z*.09,'#fffaf1',c);rounded(x+z*.25,y+z*.2,z*.5,z*.6,z*.04,c);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x+z*.63,y+z*.53,z*.035,0,7);ctx.fill();text(entry?'↪':'✓',x+z*.47,y+z*.48,z*.37,'#fff','bold');}
+function door(x,y,entry,colors){let z=zoom,c=entry?'#267c5c':'#b56243';rounded(x+z*.12,y+z*.09,z*.76,z*.82,z*.09,colors.door,c);rounded(x+z*.25,y+z*.2,z*.5,z*.6,z*.04,c);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x+z*.63,y+z*.53,z*.035,0,7);ctx.fill();text(entry?'↪':'✓',x+z*.47,y+z*.48,z*.37,'#fff','bold');}
 function crate(x,y){let z=zoom;rounded(x+z*.17,y+z*.17,z*.66,z*.66,z*.07,'#bfa080','#866749');line(x+z*.22,y+z*.22,x+z*.78,y+z*.78,'#876849',z*.07);line(x+z*.78,y+z*.22,x+z*.22,y+z*.78,'#876849',z*.07);}
-function drawShelf(shelf, pathCells) {
+function drawShelf(shelf, pathCells, colors) {
   const [x, y] = xy(shelf.i);
   const width = shelf.w * zoom, height = shelf.h * zoom;
   const midpointX = x + width / 2, midpointY = y + height / 2;
@@ -137,7 +153,7 @@ function drawShelf(shelf, pathCells) {
   const levelSize = Math.max(8, zoom * .23);
 
   rounded(x + 2, y + 2, width - 4, height - 4, Math.min(6, zoom * .13),
-          '#f9fcf9', isSelected ? '#156a5d' : '#6c7870');
+          colors.shelf, isSelected ? colors.selection : colors.shelfEdge);
   rounded(x + zoom * .12, y + zoom * .13, width - zoom * .24, height - zoom * .26,
           zoom * .08, palette[category], '#58706a');
   text(icons[category], midpointX, midpointY + zoom * (facesDown ? .07 : -.07), zoom * .55, '#263b40');
@@ -161,15 +177,89 @@ function drawShelf(shelf, pathCells) {
     text('!', midpointX, midpointY, zoom * .4, '#9e4b28', 'bold');
   }
   if (isSelected) {
-    ctx.strokeStyle = '#197a65';
+    ctx.strokeStyle = colors.selection;
     ctx.lineWidth = 3;
     ctx.strokeRect(x + 2, y + 2, width - 4, height - 4);
     ctx.lineWidth = 1;
   }
 }
-function draw(){if(!g)return;let z=zoom,w=(bounds.c1-bounds.c0+1)*z,h=(bounds.r1-bounds.r0+1)*z,scale=Math.min(2,window.devicePixelRatio||1);canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);canvas.style.width=w+'px';canvas.style.height=h+'px';ctx.setTransform(scale,0,0,scale,0,0);let p=new Set(path);for(let r=bounds.r0;r<=bounds.r1;r++)for(let c=bounds.c0;c<=bounds.c1;c++){let i=r*g.W+c,[x,y]=xy(i),val=g.flat[i];ctx.fillStyle=val===1?'#d8dfda':p.has(i)?'#f9e6a4':$('showSpace').checked&&candidate.has(i)?'#b5dfe3':(r+c)%2?'#faf9f2':'#f2f1e7';ctx.fillRect(x,y,z,z);ctx.strokeStyle=val===1?'#cbd4ce':'#d5dcd2';ctx.strokeRect(x+.5,y+.5,z-1,z-1);if(val===1){line(x+z*.25,y+z*.68,x+z*.68,y+z*.25,'#c3cec6',1);}if(blocks.has(i))crate(x,y);}
- if(path.length){ctx.beginPath();for(let j=0;j<path.length;j++){let [x,y]=xy(path[j]);if(j)ctx.lineTo(x+z/2,y+z/2);else ctx.moveTo(x+z/2,y+z/2);}ctx.strokeStyle='#b78532';ctx.lineWidth=Math.max(2,z*.085);ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();ctx.lineWidth=1;for(let j=1;j<path.length-1;j++){let [x,y]=xy(path[j]),[nx,ny]=xy(path[j+1]),dx=Math.sign(nx-x),dy=Math.sign(ny-y);ctx.fillStyle='#9b6e2d';ctx.beginPath();ctx.moveTo(x+z/2+dx*z*.16,y+z/2+dy*z*.16);ctx.lineTo(x+z/2-dx*z*.04-dy*z*.09,y+z/2-dy*z*.04+dx*z*.09);ctx.lineTo(x+z/2-dx*z*.04+dy*z*.09,y+z/2-dy*z*.04-dx*z*.09);ctx.fill();}}
- for(let a of items)drawShelf(a,p);let [sx,sy]=xy(g.s),[tx,ty]=xy(g.t);door(sx,sy,true);door(tx,ty,false);if(hover>=0&&g.flat[hover]===0&&!running){let a=shapeFor(hover),cells=a?footprint(g,a):[hover];for(let i of cells){let [x,y]=xy(i);ctx.strokeStyle='#208b78';ctx.lineWidth=2;ctx.strokeRect(x+2,y+2,z-4,z-4);}ctx.lineWidth=1;}}
+const mapColors = {
+  light: {
+    wall: '#d8dfda', wallLine: '#c3cec6', floorA: '#faf9f2', floorB: '#f2f1e7',
+    grid: '#d5dcd2', path: '#f9e6a4', arrow: '#926525', space: '#b5dfe3',
+    door: '#fffaf1', shelf: '#f9fcf9', shelfEdge: '#6c7870', selection: '#197a65',
+  },
+  dark: {
+    wall: '#182321', wallLine: '#425850', floorA: '#31473e', floorB: '#2b4038',
+    grid: '#4a6257', path: '#594528', arrow: '#f4cf83', space: '#386369',
+    door: '#b8c8bf', shelf: '#c2d0c6', shelfEdge: '#809a8c', selection: '#8ee4c5',
+  },
+};
+
+function draw() {
+  if (!g) return;
+  const colors = mapColors[document.documentElement.dataset.theme] || mapColors.light;
+  const {r0, r1, c0, c1} = bounds;
+  const z = zoom, width = (c1 - c0 + 1) * z, height = (r1 - r0 + 1) * z;
+  const scale = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  const pathCells = new Set(path), showSpace = $('showSpace').checked;
+  for (let row = r0; row <= r1; row++) {
+    for (let col = c0; col <= c1; col++) {
+      const i = row * g.W + col, [x, y] = xy(i), wall = g.flat[i] === 1;
+      ctx.fillStyle = wall ? colors.wall : pathCells.has(i) ? colors.path
+        : showSpace && candidate.has(i) ? colors.space : (row + col) % 2 ? colors.floorA : colors.floorB;
+      ctx.fillRect(x, y, z, z);
+      ctx.strokeStyle = wall ? colors.wallLine : colors.grid;
+      ctx.strokeRect(x + .5, y + .5, z - 1, z - 1);
+      if (wall) line(x + z * .25, y + z * .68, x + z * .68, y + z * .25, colors.wallLine);
+      if (blocks.has(i)) crate(x, y);
+    }
+  }
+  if (path.length) {
+    ctx.beginPath();
+    for (const [index, cell] of path.entries()) {
+      const [x, y] = xy(cell);
+      if (index) ctx.lineTo(x + z / 2, y + z / 2);
+      else ctx.moveTo(x + z / 2, y + z / 2);
+    }
+    ctx.strokeStyle = colors.arrow;
+    ctx.lineWidth = Math.max(2, z * .085);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.fillStyle = colors.arrow;
+    for (let index = 1; index < path.length - 1; index++) {
+      const [x, y] = xy(path[index]), [nextX, nextY] = xy(path[index + 1]);
+      const dx = Math.sign(nextX - x), dy = Math.sign(nextY - y);
+      ctx.beginPath();
+      ctx.moveTo(x + z / 2 + dx * z * .16, y + z / 2 + dy * z * .16);
+      ctx.lineTo(x + z / 2 - dx * z * .04 - dy * z * .09, y + z / 2 - dy * z * .04 + dx * z * .09);
+      ctx.lineTo(x + z / 2 - dx * z * .04 + dy * z * .09, y + z / 2 - dy * z * .04 - dx * z * .09);
+      ctx.fill();
+    }
+  }
+  for (const shelf of items) drawShelf(shelf, pathCells, colors);
+  door(...xy(g.s), true, colors);
+  door(...xy(g.t), false, colors);
+  if (hover >= 0 && g.flat[hover] === 0 && !running) {
+    const shelf = shapeFor(hover);
+    for (const cell of shelf ? footprint(g, shelf) : [hover]) {
+      const [x, y] = xy(cell);
+      ctx.strokeStyle = colors.selection;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 2, y + 2, z - 4, z - 4);
+    }
+    ctx.lineWidth = 1;
+  }
+}
+window.addEventListener('planner-theme-change', draw);
+
 function layoutUpgradeGold(shelves) {
   return shelves.reduce((total, shelf) => total + upgradeGold[(shelf.lv || 1) - 1], 0);
 }
@@ -208,7 +298,7 @@ function updateStats() {
     const goal = weights[i], missing = goal === null ? '—' : Math.max(0, goal - supply[i]);
     const levels = levelCountLabels(categoryLevels[i]);
     const breakdown = levels.length ? `<div class="shelf-level-counts">${levels.map(label => `<span>${label}</span>`).join('')}</div>` : '';
-    return `<tr><td>${icons[i]} ${category}${breakdown}</td><td>${counts[i]}</td><td>${goal ?? '?'}</td><td>${supply[i]}</td><td style="color:${missing > 0 ? '#a34c25' : 'inherit'}">${missing}</td><td>${contacts[i]}</td><td>${stock[i]}</td></tr>`;
+    return `<tr><td>${icons[i]} ${category}${breakdown}</td><td>${counts[i]}</td><td>${goal ?? '?'}</td><td>${supply[i]}</td><td class="${missing > 0 ? 'shortfall' : ''}">${missing}</td><td>${contacts[i]}</td><td>${stock[i]}</td></tr>`;
   }).join('');
   $('selection').textContent = selected
     ? `${cats[selected.cat]} ${selected.k.replace('x', '×')} · Lv${selected.lv || 1} · 朝向 ${['上','右','下','左'][selected.dir]} · 接触 ${contact(g, selected, pathCells, false, gemEffects.facet).score} 面`
@@ -223,7 +313,11 @@ function edit(i,erase=false){if(running||i<0||g.flat[i]!==0)return;let o=occupie
 function rotate(){if(running)return;if(selected){let a={...selected,dir:(selected.dir+1)%4};if(a.k==='1x2'){[a.w,a.h]=[a.h,a.w];}if(!valid(a,selected)){message('旋转后越界或发生重叠');return;}remember();let old=history.at(-1);for(let i of footprint(g,a))blocks.delete(i);items[items.indexOf(selected)]=a;selected=a;refresh();if(!path.length){restore(old);history.pop();$('undo').disabled=!history.length;message('旋转会堵死通道，已撤销');return;}clearStatus();}else{dir=(dir+1)%4;message('新货架方向：'+['上','右','下','左'][dir]);draw();}}
 function locate(e){let r=canvas.getBoundingClientRect(),c=Math.floor((e.clientX-r.left)/zoom)+bounds.c0,y=Math.floor((e.clientY-r.top)/zoom)+bounds.r0;if(c<bounds.c0||c>bounds.c1||y<bounds.r0||y>bounds.r1)return -1;return y*g.W+c;}
 canvas.onclick=e=>edit(locate(e));canvas.oncontextmenu=e=>{e.preventDefault();edit(locate(e),true);};canvas.onmousemove=e=>{let i=locate(e);if(i!==hover){hover=i;$('coord').textContent=i<0?'坐标 —':`行 ${Math.floor(i/g.W)+1} · 列 ${i%g.W+1}`;draw();}};canvas.onmouseleave=()=>{hover=-1;draw();};
-function configuration(){return {shop,level,demands:weights.slice(),gems:{...gemSelection},confirmed:true,maxLevel:Math.max(10,Math.min(60,Math.floor((+$('maxLevel').value||60)/10)*10)),seconds:Math.max(1,Math.min(86400,Number($('seconds').value)||60)),workers:Math.max(1,Math.min(32,Math.floor(+$('workers').value||4)))};}
+function configuration(){return {shop,level,praiseExp,demands:weights.slice(),gems:{...gemSelection},confirmed:true,maxLevel:Math.max(10,Math.min(60,Math.floor((+$('maxLevel').value||60)/10)*10)),seconds:Math.max(1,Math.min(86400,Number($('seconds').value)||60)),workers:Math.max(1,Math.min(32,Math.floor(+$('workers').value||4)))};}
+function searchKey(config) {
+  const {shop, level, praiseExp, demands, gems, maxLevel} = config;
+  return JSON.stringify([shop, level, praiseExp, demands, gems.facet, gems.capacity, gems.sell, maxLevel]);
+}
 function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['save','load','png','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
 function applyResult(res) {
   const proposedPath = bfs(g, g.s, g.t, blockedCells(res.shelves, res.blocks));
@@ -237,8 +331,6 @@ function applyResult(res) {
   selected = null;
   refresh();
 }
-const JOB_KEY = 'timesupermarket-planner-job';
-
 async function api(url, request) {
   const settings = request === undefined ? {} : {
     method: 'POST',
@@ -269,7 +361,10 @@ function monitorJob(session) {
       job = await api('/api/job/' + id);
     } catch (error) {
       if (requestSeq !== seq) return;
-      if (error.status === 404) finish('求解任务已结束或服务已重启，可以重新求解。');
+      if (error.status === 404) {
+        setContinuation(null);
+        finish('求解任务已结束或服务已重启，可以重新求解。');
+      }
       else {
         $('status').textContent = '正在重新连接求解任务…';
         timer = setTimeout(poll, 1000);
@@ -304,6 +399,7 @@ function monitorJob(session) {
         : job.status === 'STOPPED' ? '已停止，尚无可行解。' : '时限内没有找到满足需求的解，原布局保留。';
     }
     if (job.done) {
+      setContinuation(job.canResume && !failure ? session : null);
       finish(failure ? '求解失败：' + failure : undefined);
       return;
     }
@@ -323,6 +419,7 @@ async function solve() {
   }
   const initialLayout = snapshot();
   const startedAt = Date.now();
+  const resumeId = continuation && searchKey(config) === searchKey(continuation.config) ? continuation.id : null;
   remember();
   message();
   $('log').textContent = '';
@@ -330,26 +427,28 @@ async function solve() {
   lock(true);
   $('stop').disabled = true;
   try {
-    const {id} = await api('/api/solve', config);
-    const session = {id, config, startedAt, initialLayout, praiseExp};
+    const {id} = await api('/api/solve', {...config, resumeId});
+    const session = {id, config, startedAt, initialLayout};
     sessionStorage.setItem(JOB_KEY, JSON.stringify(session));
-    $('status').textContent = 'CP-SAT 正在建立升级金币优化模型…';
+    $('status').textContent = resumeId ? '正在继续搜索更省金币的布局…' : 'CP-SAT 正在建立升级金币优化模型…';
     monitorJob(session);
   } catch (error) {
+    if (error.status === 410) setContinuation(null);
     finish('求解失败：' + error.message);
   }
 }
 
 function resumeJob() {
-  const saved = sessionStorage.getItem(JOB_KEY);
-  if (!saved) return;
+  const saved = sessionStorage.getItem(JOB_KEY) || sessionStorage.getItem(CONTINUATION_KEY);
+  if (!saved) return false;
   try {
     const session = JSON.parse(saved);
     const {config, initialLayout, id} = session;
     if (!/^[a-f0-9]{32}$/.test(id) || !data.maps[`${config.shop}-${config.level}`])
       throw Error('无效的求解记录');
     loadMap(config.shop, config.level);
-    setExperienceDemands(session.praiseExp, config.demands, '已恢复之前的求解目标。');
+    setExperienceDemands(config.praiseExp ?? session.praiseExp, config.demands, '已恢复之前的求解目标。');
+    config.praiseExp = praiseExp;
     $('maxLevel').value = config.maxLevel;
     $('seconds').value = config.seconds;
     $('workers').value = config.workers;
@@ -357,9 +456,13 @@ function resumeJob() {
     remember();
     lock(true);
     $('status').textContent = '正在恢复求解任务…';
+    sessionStorage.setItem(JOB_KEY, JSON.stringify(session));
     monitorJob(session);
+    return true;
   } catch {
     sessionStorage.removeItem(JOB_KEY);
+    setContinuation(null);
+    return false;
   }
 }
 
@@ -428,4 +531,4 @@ $('praiseExpInput').onchange = event => {
   changeExperience(input.valueAsNumber);
 };
 $('gameExport').onclick=()=>{$('presetName').value=`${shop}店${level}口碑-升级金币优化`;$('confirmExport').checked=false;$('exportInfo').textContent=`自动坐标偏移 (${data.coords[`${shop}-${level}`].x}, ${data.coords[`${shop}-${level}`].y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;$('exportRouteWarning').hidden = !path.length || Boolean(bfs(g,g.s,g.t,blockedCells(items,blocks),true));$('exportDialog').showModal();};$('cancelExport').onclick=()=>$('exportDialog').close();$('doExport').onclick=async()=>{if(!$('confirmExport').checked){$('exportInfo').textContent='请先确认导出参数。';return;}if (!$('slot').validity.valid || !Number.isInteger($('slot').valueAsNumber)) {$('exportInfo').textContent='槽位索引须为 0–4 的整数。';return;}try{let d=await api('/api/export',{shop,level,items,blocks:[...blocks],config:{slot:$('slot').valueAsNumber,name:$('presetName').value,gems:{...gemSelection}}});download(JSON.stringify(d,null,2),`layout_${d.nSlotIndex}.json`,'application/json');$('exportDialog').close();}catch(e){$('exportInfo').textContent='导出失败：'+e.message;}};
-$('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});loadMap(1,1);setTool('select');resumeJob();api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));
+$('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});if (!resumeJob()) loadMap(1,1);setTool('select');api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));

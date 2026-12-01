@@ -47,9 +47,9 @@ def extend_route(neighbors, route, shortest_path, contact_bound, deadline, stop,
     return route
 
 
-def improve_routes(neighbors, shortest_path, contact_cells, max_level, incumbent, try_route, deadline, stop):
+def improve_routes(neighbors, shortest_path, contact_cells, max_level, incumbent, try_route, deadline, stop, *, seed=0):
     """Reopen route segments near costly shelves and optimize each candidate's full layout."""
-    rng = random.Random(0)
+    rng = random.Random(seed)
     attempted = set()
     for _ in range(250):
         if stop.is_set() or deadline - time.monotonic() < .08:

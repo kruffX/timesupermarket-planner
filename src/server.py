@@ -18,6 +18,11 @@ from .solver import LEVELS, graph, shelf_upgrade_costs, solve_joint
 
 WEB_DIR = Path(__file__).with_name('web')
 JSON_TYPE = 'application/json; charset=utf-8'
+CONTINUABLE = {'STOPPED', 'FEASIBLE', 'UNKNOWN'}
+
+
+class ContinuationUnavailable(ValueError):
+    pass
 
 
 class PlannerServer(ThreadingHTTPServer):
@@ -31,8 +36,10 @@ class PlannerServer(ThreadingHTTPServer):
         self.data['upgradeGold'] = self.upgrade_gold
         payload = json.dumps(self.data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
         self.html = (WEB_DIR / 'index.template.html').read_text(encoding='utf-8').replace('__DATA__', payload, 1)
-        self.scripts = {f'/{name}': (WEB_DIR / name).read_text(encoding='utf-8')
-                        for name in ('core.js', 'layout_file.js', 'app.js')}
+        self.assets = {}
+        for name in ('core.js', 'layout_file.js', 'app.js', 'theme.js', 'theme.css'):
+            media = 'text/css' if name.endswith('.css') else 'text/javascript'
+            self.assets[f'/{name}'] = ((WEB_DIR / name).read_text(encoding='utf-8'), f'{media}; charset=utf-8')
         self.jobs = {}
         self.lock = threading.Lock()
         super().__init__(('127.0.0.1', port), Handler)
@@ -47,6 +54,9 @@ class PlannerServer(ThreadingHTTPServer):
         max_level = int(request.get('maxLevel', 60))
         seconds = float(request.get('seconds', 60))
         workers = int(request.get('workers', 4))
+        experience = request.get('praiseExp')
+        if experience is not None and (type(experience) is not int or experience < 0):
+            raise ValueError('口碑经验非法')
         if request.get('confirmed') is not True:
             raise ValueError('请先确认各品类的单客设计需求')
         if (not isinstance(demands, list) or len(demands) != 9
@@ -65,19 +75,30 @@ class PlannerServer(ThreadingHTTPServer):
                              f'几何理论上限 {upper}。可调低口碑经验或个别品类目标。')
 
         job_id = uuid.uuid4().hex
-        job = dict(status='RUNNING', done=False, result=None, error=None, stop=threading.Event(), solver=None)
+        configuration = (key, experience, tuple(demands), max_level, gems)
+        resume_id = request.get('resumeId')
+        incumbent, search_round = None, 0
         with self.lock:
             if any(not job['done'] for job in self.jobs.values()):
                 return None
+            if resume_id is not None:
+                previous = self.jobs.get(resume_id) if isinstance(resume_id, str) else None
+                if not previous or previous['status'] not in CONTINUABLE or previous['configuration'] != configuration:
+                    raise ContinuationUnavailable('上轮任务已失效或求解配置已改变，请重新开始求解。')
+                incumbent = previous['result']
+                search_round = previous['search_round'] + 1
             for old_id in list(self.jobs)[:-10]:
                 del self.jobs[old_id]
+            result = dict(incumbent, elapsed=0, optimal=False) if incumbent else None
+            job = dict(status='RUNNING', done=False, result=result, error=None, stop=threading.Event(), solver=None,
+                       configuration=configuration, search_round=search_round)
             self.jobs[job_id] = job
         threading.Thread(target=self.run_job, daemon=True,
                          args=(job, grid, demands, max_level, seconds, workers,
-                               self.data.get('seeds', {}).get(key), gems)).start()
+                               self.data.get('seeds', {}).get(key), gems, incumbent, search_round)).start()
         return job_id
 
-    def run_job(self, job, grid, demands, max_level, seconds, workers, seed, gems):
+    def run_job(self, job, grid, demands, max_level, seconds, workers, seed, gems, incumbent, search_round):
         def report(result):
             with self.lock:
                 job['result'] = result
@@ -90,6 +111,7 @@ class PlannerServer(ThreadingHTTPServer):
             status, result = solve_joint(
                 grid, demands, self.sales, max_level, seconds, workers, report, job['stop'], register, seed,
                 upgrade_gold=self.upgrade_gold, gems=gems, stocks=self.stocks,
+                incumbent=incumbent, search_round=search_round,
             )
             with self.lock:
                 job.update(status=status, result=result or job['result'], done=True, solver=None)
@@ -122,7 +144,11 @@ class PlannerServer(ThreadingHTTPServer):
     def job_snapshot(self, job_id):
         with self.lock:
             job = self.jobs.get(job_id)
-            return {key: value for key, value in job.items() if key not in ('stop', 'solver')} if job else None
+            if job is None:
+                return None
+            snapshot = {key: job[key] for key in ('status', 'done', 'result', 'error')}
+            snapshot['canResume'] = job['done'] and job['status'] in CONTINUABLE
+            return snapshot
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -152,8 +178,8 @@ class Handler(BaseHTTPRequestHandler):
         route = urlsplit(self.path).path
         if route == '/':
             self.send_body(200, self.server.html, 'text/html; charset=utf-8')
-        elif route in self.server.scripts:
-            self.send_body(200, self.server.scripts[route], 'text/javascript; charset=utf-8')
+        elif route in self.server.assets:
+            self.send_body(200, *self.server.assets[route])
         elif route == '/api/health':
             self.send_json(200, {'ortools': importlib.util.find_spec('ortools') is not None})
         elif route.startswith('/api/job/'):
@@ -196,6 +222,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(409, {'error': '已有求解任务，请先停止'})
                 else:
                     self.send_json(200, {'id': job_id})
+        except ContinuationUnavailable as error:
+            self.send_json(410, {'error': str(error)})
         except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
             self.send_json(400, {'error': str(error)})
         except Exception:
