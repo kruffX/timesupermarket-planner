@@ -47,7 +47,7 @@ class PlannerServer(ThreadingHTTPServer):
         self.data = json.loads(maps.read_text(encoding='utf-8'))
         if mode == 'challenge' and not self.data.get('challenges'):
             raise ValueError('本地数据缺少特殊顾客挑战表。'
-                             '请运行 python3 import_settings.py <游戏的 Settings 目录或完整 ZIP>。')
+                             '请用当前仓库的配置包重新导入，运行 python3 import_settings.py data/Settings.zip。')
         if mode == 'normal':
             self.data.pop('challenges', None)
         self.data['mode'] = mode

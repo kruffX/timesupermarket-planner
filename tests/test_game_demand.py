@@ -2,14 +2,21 @@ import json
 import unittest
 
 from src.game_demand import MAX_PRAISE_THRESHOLD, demand_profile, demands_at_experience, peak_demands
-from src.import_settings import read_challenges
-from src.paths import maps_path
+from src.import_settings import build_data, open_settings, read_challenges
+from src.paths import PROJECT_ROOT, maps_path
 
 
 D = json.loads(maps_path().read_text(encoding='utf-8'))
 
 
 class GameDemandTests(unittest.TestCase):
+    def test_bundled_settings_include_both_game_modes(self):
+        with open_settings(PROJECT_ROOT / 'data' / 'Settings.zip') as read:
+            data = build_data(read)
+        self.assertEqual(len(data['maps']), 91)
+        self.assertEqual(len(data['demand']), 91)
+        self.assertEqual(sum(map(len, data['challenges'].values())), 250)
+
     def test_challenge_targets_use_the_selected_stars_and_float32_truncation(self):
         table = (
             'nSpecialGuestID\tnLevel\tnUnlockLevel\tNeedGoods_Type\tNeedGoods_Count\tNeedGoods_Coefficient\n'

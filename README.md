@@ -23,7 +23,7 @@
 
 ## 快速开始
 
-准备 **Python 3.9 或更新版本**。先用 `python3 --version` 确认版本，再从仓库根目录运行下面的命令。随仓库提供的 [Settings.zip](data/Settings.zip) 来自《时光超市》1.0.15 的游戏安装目录，包含生成地图和需求用到的 24 个配置文件。导入器直接读取 ZIP，无需解压。
+准备 **Python 3.9 或更新版本**。先用 `python3 --version` 确认版本，再从仓库根目录运行下面的命令。随仓库提供的 [Settings.zip](data/Settings.zip) 包含《时光超市》1.0.15 普通和挑战模式所需的配置。导入器直接读取 ZIP，无需解压。
 
 ```bash
 python3 -m venv .venv
@@ -74,10 +74,10 @@ python3 server.py --mode=challenge --port=8766
 
 ### 特殊顾客挑战
 
-挑战模式支持原版游戏每家店的「挑战」。首次使用时，从游戏安装目录导入完整的 `Settings`。仓库附带的精简 ZIP 只包含普通模式所需的配置。
+挑战模式支持原版游戏每家店的「挑战」。两种模式共用仓库附带的配置包，只需导入一次。已用当前版本的 `Settings.zip` 完成普通模式配置的用户，可以跳过导入，直接启动挑战模式。
 
 ```bash
-python3 import_settings.py "/游戏安装目录/Settings"
+python3 import_settings.py data/Settings.zip
 python3 server.py --mode=challenge
 ```
 
