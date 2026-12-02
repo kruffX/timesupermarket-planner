@@ -30,7 +30,7 @@ class Tests(unittest.TestCase):
         for slot in range(5):
             with self.subTest(slot=slot):
                 self.assertEqual(export_game(data, 1, 1, [shelf], [], {'slot': slot})['nSlotIndex'], slot)
-        self.assertEqual(export_game(data, 1, 1, [shelf], [], {})['nSlotIndex'], 2)
+        self.assertEqual(export_game(data, 1, 1, [shelf], [], {})['nSlotIndex'], 0)
         for slot in (-1, 5, 2.5):
             with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, '0–4'):
                 export_game(data, 1, 1, [shelf], [], {'slot': slot})

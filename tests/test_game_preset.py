@@ -1,7 +1,11 @@
 from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from src.game_export import PLANNER_FIELDS, export_game, import_game
+from src.game_save import save_game_preset
 
 
 class GamePresetTests(unittest.TestCase):
@@ -63,6 +67,32 @@ class GamePresetTests(unittest.TestCase):
                 self.assertEqual(restored['items'], self.items)
                 self.assertNotIn('challenge', restored)
                 self.assertNotIn('demands', restored)
+
+    def test_direct_export_creates_only_layout_and_backs_up_the_selected_slot(self):
+        with TemporaryDirectory() as directory:
+            game_dir = Path(directory).resolve()
+            scene = game_dir / 'UserData' / 'Current' / 'Normal' / 'scene_5'
+            scene.mkdir(parents=True)
+            result = save_game_preset(game_dir, self.preset)
+            path = game_dir / result['file']
+            self.assertEqual(path, scene / 'layout' / 'layout_4.json')
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), self.preset)
+            self.assertIsNone(result['backup'])
+
+            replacement = dict(self.preset, szName='新预设')
+            result = save_game_preset(game_dir, replacement)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), replacement)
+            self.assertEqual(json.loads((game_dir / result['backup']).read_text(encoding='utf-8')), self.preset)
+
+    def test_missing_scene_is_reported_and_left_for_the_user(self):
+        with TemporaryDirectory() as directory:
+            game_dir = Path(directory).resolve()
+            normal = game_dir / 'UserData' / 'Current' / 'Normal'
+            normal.mkdir(parents=True)
+            with self.assertRaises(ValueError) as error:
+                save_game_preset(game_dir, self.preset)
+            self.assertIn(str(normal / 'scene_5'), str(error.exception))
+            self.assertFalse((normal / 'scene_5').exists())
 
     def test_rejects_foreign_presets_invalid_grades_and_mixed_gems(self):
         foreign = deepcopy(self.preset)
