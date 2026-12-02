@@ -14,7 +14,7 @@ from socket import AF_INET6
 from urllib.parse import urlsplit
 
 from .game_export import export_game, import_game
-from .game_save import save_game_preset
+from .game_save import PresetSlotOccupied, save_game_preset
 from .paths import maps_path
 from .server_config import MODE_NAMES, SETTINGS_PATH, load_server_settings
 from .shelf_gems import resolve_gems
@@ -272,7 +272,8 @@ class Handler(BaseHTTPRequestHandler):
                 if direct_export:
                     try:
                         with self.server.export_lock:
-                            written = save_game_preset(self.server.game_dir, preset)
+                            written = save_game_preset(self.server.game_dir, preset,
+                                                       overwrite_token=data.get('overwriteToken'))
                     except OSError as error:
                         raise ValueError(f'无法写入游戏预设：{error}') from error
                     self.send_json(200, {'preset': preset, **written})
@@ -288,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(409, {'error': '已有求解任务，请先停止'})
                 else:
                     self.send_json(200, {'id': job_id})
+        except PresetSlotOccupied as error:
+            self.send_json(409, {'error': str(error), 'overwriteToken': error.overwrite_token})
         except ContinuationUnavailable as error:
             self.send_json(410, {'error': str(error)})
         except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:

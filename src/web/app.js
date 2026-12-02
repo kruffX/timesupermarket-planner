@@ -402,6 +402,7 @@ async function api(url, request) {
   if (!response.ok) {
     const error = Error(data.error || 'HTTP ' + response.status);
     error.status = response.status;
+    error.payload = data;
     throw error;
   }
   return data;
@@ -611,43 +612,63 @@ $('praiseExpInput').onchange = event => {
 };
 const exportDialog = $('exportDialog');
 const exportToGame = exportDialog.dataset.directExport === 'true';
-const exportButtons = ['doExport', 'downloadExport', 'cancelExport'].map($);
-$('downloadExport').hidden = !exportToGame;
+const exportSlot = $('slot');
+const exportControls = ['doExport', 'downloadExport', 'cancelExport', 'presetName', 'slot'].map($);
+let overwriteToken = null;
+
+function setExportPrompt(text, token = null) {
+  overwriteToken = token;
+  $('exportInfo').textContent = text;
+  $('doExport').textContent = token ? '覆盖并写入' : '生成 JSON';
+  $('cancelExport').textContent = token ? '换个槽位' : '取消';
+  $('downloadExport').hidden = !exportToGame || Boolean(token);
+}
+
 $('exportHint').textContent = exportToGame
-  ? '生成 JSON 会写入游戏 Normal 存档下的对应店铺。同一槽位已有预设时，上一份会保留为 .bak。'
+  ? '生成 JSON 会写入游戏 Normal 存档下的对应店铺。'
   : '下载后，将文件复制到游戏存档对应店铺的 layout 目录，再打开游戏里的「布局预设」。';
 
 $('gameExport').onclick = () => {
   const suffix = challengeMode ? `${demandEntry().name}${demandEntry().stars}星挑战` : '升级金币优化';
   $('presetName').value = presetIdentity?.name || `${shop}店${level}口碑-${suffix}`;
-  const slot = $('slot');
-  slot.value = presetIdentity?.slot ?? slot.defaultValue;
+  exportSlot.value = presetIdentity?.slot ?? exportSlot.defaultValue;
   const {x, y} = data.coords[`${shop}-${level}`];
-  $('exportInfo').textContent = `自动坐标偏移 (${x}, ${y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;
+  setExportPrompt(`自动坐标偏移 (${x}, ${y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`);
   $('exportRouteWarning').hidden = !path.length || Boolean(bfs(g, g.s, g.t, blockedCells(items, blocks), true));
   exportDialog.showModal();
 };
-$('cancelExport').onclick = () => exportDialog.close();
+$('cancelExport').onclick = () => {
+  if (overwriteToken) {
+    setExportPrompt('请选择另一个槽位。');
+    exportSlot.focus();
+  } else {
+    exportDialog.close();
+  }
+};
+exportSlot.oninput = () => {
+  if (overwriteToken) setExportPrompt('');
+};
 exportDialog.oncancel = event => {
   if ($('doExport').disabled) event.preventDefault();
 };
 
 async function exportPreset(writeToGame) {
-  const slot = $('slot');
-  if (!slot.validity.valid || !Number.isInteger(slot.valueAsNumber)) {
-    $('exportInfo').textContent = '槽位索引须为 0–4 的整数。';
+  if (!exportSlot.validity.valid || !Number.isInteger(exportSlot.valueAsNumber)) {
+    setExportPrompt('槽位索引须为 0–4 的整数。');
     return;
   }
-  for (const button of exportButtons) button.disabled = true;
+  for (const control of exportControls) control.disabled = true;
   try {
     const config = {
-      slot: slot.valueAsNumber,
+      slot: exportSlot.valueAsNumber,
       name: $('presetName').value,
       gems: {...gemSelection},
       planner: {...(challengeMode ? {challenge: challengeKey} : {praiseExp}), demands: weights.slice()},
     };
     const endpoint = writeToGame ? '/api/export-to-game' : '/api/export';
-    const result = await api(endpoint, {shop, level, items, blocks: [...blocks], config});
+    const request = {shop, level, items, blocks: [...blocks], config};
+    if (writeToGame && overwriteToken) request.overwriteToken = overwriteToken;
+    const result = await api(endpoint, request);
     const preset = writeToGame ? result.preset : result;
     presetIdentity = {slot: preset.nSlotIndex, name: preset.szName};
     if (writeToGame) {
@@ -658,9 +679,11 @@ async function exportPreset(writeToGame) {
     }
     exportDialog.close();
   } catch (error) {
-    $('exportInfo').textContent = '导出失败：' + error.message;
+    const token = writeToGame && error.status === 409 ? error.payload?.overwriteToken : null;
+    setExportPrompt(token ? error.message : '导出失败：' + error.message, token);
   } finally {
-    for (const button of exportButtons) button.disabled = false;
+    for (const control of exportControls) control.disabled = false;
+    if (overwriteToken && exportDialog.open) $('cancelExport').focus();
   }
 }
 $('doExport').onclick = () => exportPreset(exportToGame);

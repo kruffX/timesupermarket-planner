@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from src.game_export import PLANNER_FIELDS, export_game, import_game
-from src.game_save import save_game_preset
+from src.game_save import PresetSlotOccupied, save_game_preset
 
 
 class GamePresetTests(unittest.TestCase):
@@ -68,11 +68,11 @@ class GamePresetTests(unittest.TestCase):
                 self.assertNotIn('challenge', restored)
                 self.assertNotIn('demands', restored)
 
-    def test_direct_export_creates_only_layout_and_backs_up_the_selected_slot(self):
+    def test_direct_export_checks_occupied_slot_and_backs_up_the_confirmed_version(self):
         with TemporaryDirectory() as directory:
             game_dir = Path(directory).resolve()
             scene = game_dir / 'UserData' / 'Current' / 'Normal' / 'scene_5'
-            scene.mkdir(parents=True)
+            (scene / 'layout').mkdir(parents=True)
             result = save_game_preset(game_dir, self.preset)
             path = game_dir / result['file']
             self.assertEqual(path, scene / 'layout' / 'layout_4.json')
@@ -80,19 +80,37 @@ class GamePresetTests(unittest.TestCase):
             self.assertIsNone(result['backup'])
 
             replacement = dict(self.preset, szName='新预设')
-            result = save_game_preset(game_dir, replacement)
-            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), replacement)
-            self.assertEqual(json.loads((game_dir / result['backup']).read_text(encoding='utf-8')), self.preset)
+            with self.assertRaises(PresetSlotOccupied) as first_notice:
+                save_game_preset(game_dir, replacement)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), self.preset)
+            self.assertFalse(path.with_suffix('.json.bak').exists())
 
-    def test_missing_scene_is_reported_and_left_for_the_user(self):
+            changed = dict(self.preset, szName='游戏内刚保存的预设')
+            path.write_text(json.dumps(changed), encoding='utf-8')
+            with self.assertRaises(PresetSlotOccupied) as second_notice:
+                save_game_preset(game_dir, replacement, overwrite_token=first_notice.exception.overwrite_token)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), changed)
+            self.assertFalse(path.with_suffix('.json.bak').exists())
+
+            result = save_game_preset(game_dir, replacement, overwrite_token=second_notice.exception.overwrite_token)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), replacement)
+            self.assertEqual(json.loads((game_dir / result['backup']).read_text(encoding='utf-8')), changed)
+
+    def test_missing_scene_and_layout_are_reported_and_left_for_the_user(self):
         with TemporaryDirectory() as directory:
             game_dir = Path(directory).resolve()
             normal = game_dir / 'UserData' / 'Current' / 'Normal'
             normal.mkdir(parents=True)
-            with self.assertRaises(ValueError) as error:
-                save_game_preset(game_dir, self.preset)
-            self.assertIn(str(normal / 'scene_5'), str(error.exception))
-            self.assertFalse((normal / 'scene_5').exists())
+            scene = normal / 'scene_5'
+            for missing in (scene, scene / 'layout'):
+                with self.subTest(missing=missing):
+                    with self.assertRaises(ValueError) as error:
+                        save_game_preset(game_dir, self.preset)
+                    self.assertIn(f'「{missing}」', str(error.exception))
+                    self.assertFalse(missing.exists())
+                    missing.mkdir()
+            result = save_game_preset(game_dir, self.preset)
+            self.assertTrue((game_dir / result['file']).is_file())
 
     def test_rejects_foreign_presets_invalid_grades_and_mixed_gems(self):
         foreign = deepcopy(self.preset)
