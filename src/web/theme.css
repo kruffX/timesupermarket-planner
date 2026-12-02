@@ -70,8 +70,16 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 .shortfall { color: var(--warning); }
 .path-swatch { background: var(--path-swatch); }
 .space-swatch { background: var(--space-swatch); }
-dialog #cancelExport, dialog #downloadExport { flex: 0 0 auto; white-space: nowrap; }
+dialog #cancelExport { flex: 0 0 auto; white-space: nowrap; }
+.board .footer { align-items: center; }
+.board-actions { display: flex; align-items: center; gap: 12px; margin-inline-start: auto; white-space: nowrap; }
+#message { flex-basis: 100%; overflow-wrap: anywhere; }
+#message:empty { display: none; }
 #mGold { font-size: 17px; overflow-wrap: anywhere; }
+
+@media (min-width: 651px) and (max-width: 1050px) {
+  #controls, .board { height: max(520px, calc(100dvh - 96px)); min-height: 0; }
+}
 
 @media (min-width: 1051px), (max-width: 650px) {
   .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
