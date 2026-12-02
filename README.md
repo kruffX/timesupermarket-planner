@@ -30,8 +30,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 python3 import_settings.py data/Settings.zip
-python3 server.py
+python3 server.py --mode=normal
 ```
+
+默认模式为 `normal`，直接运行 `python3 server.py` 也会进入普通模式。
 
 如果系统没有 Python 3.9 或更新版本，可以用 [uv](https://docs.astral.sh/uv/pip/environments/#creating-a-virtual-environment) 创建符合版本要求的虚拟环境。
 
@@ -55,7 +57,7 @@ python3 import_settings.py "/游戏安装目录/Settings"
 python3 server.py --mode=challenge
 ```
 
-日常运行 `python3 server.py` 进入普通模式。挑战模式的口碑决定使用哪张地图，特殊顾客和星级决定需求。首领对每个指定品类的需求取自 `SpecialGuestData.tab`，按游戏的单精度规则将需求数量乘以系数，再截去小数。例如 1 店「大腕儿」1 星需要水果、饮料各 60 件。随从用同一乘积的一半，再截去小数。整轮的库存消耗和补货仍需在游戏里核对。
+挑战模式的口碑决定使用哪张地图，特殊顾客和星级决定需求。首领对每个指定品类的需求取自 `SpecialGuestData.tab`，按游戏的单精度规则将需求数量乘以系数，再截去小数。例如 1 店「大腕儿」1 星需要水果、饮料各 60 件。随从用同一乘积的一半，再截去小数。整轮的库存消耗和补货仍需在游戏里核对。
 
 挑战布局仍导出为原版游戏预设，放到当前原版存档对应店铺的目录。预设可在两种工作台打开。切换模式打开时，工作台保留摆放和宝石，并按当前模式重新取默认需求。
 
