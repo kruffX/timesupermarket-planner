@@ -538,7 +538,6 @@ $('praiseExpInput').onchange = event => {
 $('gameExport').onclick = () => {
   $('presetName').value = presetIdentity?.name || `${shop}店${level}口碑-升级金币优化`;
   $('slot').value = presetIdentity?.slot ?? 2;
-  $('confirmExport').checked = false;
   const {x, y} = data.coords[`${shop}-${level}`];
   $('exportInfo').textContent = `自动坐标偏移 (${x}, ${y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;
   $('exportRouteWarning').hidden = !path.length || Boolean(bfs(g, g.s, g.t, blockedCells(items, blocks), true));
@@ -546,10 +545,6 @@ $('gameExport').onclick = () => {
 };
 $('cancelExport').onclick = () => $('exportDialog').close();
 $('doExport').onclick = async () => {
-  if (!$('confirmExport').checked) {
-    $('exportInfo').textContent = '请先确认导出参数。';
-    return;
-  }
   const slot = $('slot');
   if (!slot.validity.valid || !Number.isInteger(slot.valueAsNumber)) {
     $('exportInfo').textContent = '槽位索引须为 0–4 的整数。';
