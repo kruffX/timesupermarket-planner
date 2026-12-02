@@ -52,7 +52,7 @@ python3 server.py
 
 ```bash
 python3 import_settings.py "/游戏安装目录/Settings"
-python3 server.py --mode=挑战
+python3 server.py --mode=challenge
 ```
 
 日常运行 `python3 server.py` 进入普通模式。挑战模式的口碑决定使用哪张地图，特殊顾客和星级决定需求。首领对每个指定品类的需求取自 `SpecialGuestData.tab`，按游戏的单精度规则将需求数量乘以系数，再截去小数。例如 1 店「大腕儿」1 星需要水果、饮料各 60 件。随从用同一乘积的一半，再截去小数。整轮的库存消耗和补货仍需在游戏里核对。

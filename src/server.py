@@ -69,7 +69,7 @@ class PlannerServer(ThreadingHTTPServer):
             if not isinstance(challenge, str) or challenge not in self.data['challenges'][str(shop)]:
                 raise ValueError('请选择本店的挑战顾客和星级')
         elif challenge is not None:
-            raise ValueError('请用 --mode=挑战 启动工作台')
+            raise ValueError('请用 --mode=challenge 启动工作台')
         if experience is not None and (type(experience) is not int or experience < 0):
             raise ValueError('口碑经验非法')
         if request.get('confirmed') is not True:
@@ -257,10 +257,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--no-browser', action='store_true')
-    parser.add_argument('--mode', choices=(*MODE_NAMES, *MODE_NAMES.values()), default='normal',
-                        help='选择普通或挑战模式，默认为普通')
+    parser.add_argument('--mode', choices=MODE_NAMES, default='normal',
+                        help='normal 为普通模式（默认），challenge 为挑战模式')
     args = parser.parse_args()
-    mode = next((key for key, name in MODE_NAMES.items() if args.mode == name), args.mode)
+    mode = args.mode
     try:
         server = PlannerServer(maps_path(), args.port, mode)
     except (OSError, ValueError, OverflowError) as error:
