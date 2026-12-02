@@ -1,4 +1,4 @@
-"""Serve the planner and its cancellable CP-SAT jobs on the loopback interface."""
+"""Serve the planner and its cancellable CP-SAT jobs."""
 import argparse
 import importlib.util
 import json
@@ -8,18 +8,32 @@ import traceback
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv6Address, ip_address
 from pathlib import Path
+from socket import AF_INET6
 from urllib.parse import urlsplit
 
 from .game_export import export_game, import_game
+from .game_save import PresetSlotOccupied, save_game_preset
 from .paths import maps_path
+from .server_config import MODE_NAMES, SETTINGS_PATH, load_server_settings
 from .shelf_gems import resolve_gems
 from .solver import LEVELS, graph, shelf_upgrade_costs, solve_joint
 
 WEB_DIR = Path(__file__).with_name('web')
 JSON_TYPE = 'application/json; charset=utf-8'
 CONTINUABLE = {'STOPPED', 'FEASIBLE', 'UNKNOWN'}
-MODE_NAMES = {'normal': '普通', 'challenge': '挑战'}
+
+
+def connection_ip(value):
+    address = ip_address(value)
+    if isinstance(address, IPv6Address) and address.ipv4_mapped:
+        return address.ipv4_mapped
+    return address
+
+
+def http_host(address):
+    return f'[{address}]' if address.version == 6 else str(address)
 
 
 class ContinuationUnavailable(ValueError):
@@ -27,7 +41,7 @@ class ContinuationUnavailable(ValueError):
 
 
 class PlannerServer(ThreadingHTTPServer):
-    def __init__(self, maps, port, mode='normal'):
+    def __init__(self, maps, port, mode='normal', *, host='127.0.0.1', game_dir=None):
         if not maps.is_file():
             raise ValueError('请先运行 python3 import_settings.py <Settings 目录或 ZIP>，生成本地地图数据。')
         self.data = json.loads(maps.read_text(encoding='utf-8'))
@@ -50,10 +64,15 @@ class PlannerServer(ThreadingHTTPServer):
             self.assets[f'/{name}'] = ((WEB_DIR / name).read_text(encoding='utf-8'), f'{media}; charset=utf-8')
         self.jobs = {}
         self.lock = threading.Lock()
-        super().__init__(('127.0.0.1', port), Handler)
-        self.hosts = {f'127.0.0.1:{self.server_port}', f'localhost:{self.server_port}'}
-        if self.server_port == 80:
-            self.hosts.update({'127.0.0.1', 'localhost'})
+        self.export_lock = threading.Lock()
+        self.game_dir = game_dir
+        address = ip_address(host)
+        if address.version == 6:
+            self.address_family = AF_INET6
+        super().__init__((str(address), port), Handler)
+        if address.is_unspecified:
+            address = ip_address('::1' if address.version == 6 else '127.0.0.1')
+        self.url = f'http://{http_host(address)}:{self.server_port}/'
 
     def start_job(self, request):
         shop = int(request['shop'])
@@ -181,11 +200,25 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, data):
         self.send_body(status, json.dumps(data, ensure_ascii=False), JSON_TYPE)
 
+    def can_export_to_game(self):
+        peer = connection_ip(self.client_address[0])
+        local = connection_ip(self.connection.getsockname()[0])
+        return self.server.game_dir is not None and (peer.is_loopback or peer == local)
+
     def allow_request(self):
+        bound = ip_address(self.connection.getsockname()[0])
+        address = connection_ip(bound)
+        names = {http_host(address), http_host(bound)}
+        if address.is_loopback:
+            names.add('localhost')
+        port = self.server.server_port
+        authorities = {f'{name}:{port}' for name in names}
+        if port == 80:
+            authorities.update(names)
         host = self.headers.get('Host')
         origin = self.headers.get('Origin')
-        if host not in self.server.hosts or (origin is not None and origin != f'http://{host}'):
-            self.send_json(403, {'error': '只允许本地工作台访问'})
+        if host not in authorities or (origin is not None and origin != f'http://{host}'):
+            self.send_json(403, {'error': '请使用工作台的监听 IP 和端口访问'})
             return False
         return True
 
@@ -194,7 +227,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         route = urlsplit(self.path).path
         if route == '/':
-            self.send_body(200, self.server.html, 'text/html; charset=utf-8')
+            enabled = 'true' if self.can_export_to_game() else 'false'
+            html = self.server.html.replace('__EXPORT_TO_GAME__', enabled, 1)
+            self.send_body(200, html, 'text/html; charset=utf-8')
         elif route in self.server.assets:
             self.send_body(200, *self.server.assets[route])
         elif route == '/api/health':
@@ -221,16 +256,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             route = urlsplit(self.path).path
-            if route not in ('/api/import', '/api/export', '/api/stop', '/api/solve'):
+            if route not in ('/api/import', '/api/export', '/api/export-to-game', '/api/stop', '/api/solve'):
                 self.send_json(404, {'error': 'not found'})
+                return
+            direct_export = route == '/api/export-to-game'
+            if direct_export and not self.can_export_to_game():
+                self.send_json(403, {'error': '请在配置了游戏目录的本机工作台直接写入预设'})
                 return
             data = self.read_json()
             if route == '/api/import':
                 self.send_json(200, import_game(self.server.data, data))
-            elif route == '/api/export':
+            elif route == '/api/export' or direct_export:
                 preset = export_game(self.server.data, int(data['shop']), int(data['level']),
                                      data['items'], data['blocks'], data['config'])
-                self.send_json(200, preset)
+                if direct_export:
+                    try:
+                        with self.server.export_lock:
+                            filename = save_game_preset(self.server.game_dir, preset,
+                                                        overwrite_token=data.get('overwriteToken'))
+                    except OSError as error:
+                        raise ValueError(f'无法写入游戏预设：{error}') from error
+                    self.send_json(200, {'preset': preset, 'file': filename})
+                else:
+                    self.send_json(200, preset)
             elif route == '/api/stop':
                 self.send_json(200, {'ok': self.server.stop_job(data['id'])})
             elif importlib.util.find_spec('ortools') is None:
@@ -241,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(409, {'error': '已有求解任务，请先停止'})
                 else:
                     self.send_json(200, {'id': job_id})
+        except PresetSlotOccupied as error:
+            self.send_json(409, {'error': str(error), 'overwriteToken': error.overwrite_token})
         except ContinuationUnavailable as error:
             self.send_json(410, {'error': str(error)})
         except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
@@ -255,21 +305,27 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--no-browser', action='store_true')
-    parser.add_argument('--mode', choices=MODE_NAMES, default='normal',
+    parser.add_argument('--config', type=Path, default=SETTINGS_PATH, help='配置文件，默认为项目根目录的 settings.json')
+    parser.add_argument('--game-dir', help='游戏安装目录，传空字符串可关闭直接写入')
+    parser.add_argument('--host', help='监听的 IPv4 或 IPv6 地址')
+    parser.add_argument('--port', type=int, help='监听端口')
+    parser.add_argument('--browser', dest='open_browser', action=argparse.BooleanOptionalAction,
+                        help='启动后打开浏览器')
+    parser.add_argument('--mode', choices=MODE_NAMES,
                         help='normal 为普通模式（默认），challenge 为挑战模式')
     args = parser.parse_args()
-    mode = args.mode
     try:
-        server = PlannerServer(maps_path(), args.port, mode)
+        settings = load_server_settings(args.config, host=args.host, port=args.port, mode=args.mode,
+                                        game_dir=args.game_dir, open_browser=args.open_browser)
+        mode = settings['mode']
+        server = PlannerServer(maps_path(), settings['port'], mode,
+                               host=settings['host'], game_dir=settings['game_dir'])
     except (OSError, ValueError, OverflowError) as error:
         parser.exit(1, f'{error}\n')
     with server:
-        url = f'http://127.0.0.1:{server.server_port}/'
-        print(f'时光超市布局规划器 · {MODE_NAMES[mode]}模式', url, flush=True)
-        if not args.no_browser:
-            webbrowser.open(url)
+        print(f'时光超市布局规划器 · {MODE_NAMES[mode]}模式', server.url, flush=True)
+        if settings['open_browser']:
+            webbrowser.open(server.url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

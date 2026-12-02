@@ -70,7 +70,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-vi
 .shortfall { color: var(--warning); }
 .path-swatch { background: var(--path-swatch); }
 .space-swatch { background: var(--space-swatch); }
-dialog #cancelExport { flex: 0 0 auto; white-space: nowrap; }
+dialog #cancelExport, dialog #downloadExport { flex: 0 0 auto; white-space: nowrap; }
 #mGold { font-size: 17px; overflow-wrap: anywhere; }
 
 @media (min-width: 1051px), (max-width: 650px) {

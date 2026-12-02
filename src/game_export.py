@@ -77,7 +77,7 @@ def preset_context(data, shop, level, value):
 def export_game(data, shop, level, items, blocks, config):
     if not isinstance(config, dict):
         raise ValueError('预设配置无效')
-    slot = preset_slot(config.get('slot', 2))
+    slot = preset_slot(config.get('slot', 0))
 
     key = f'{shop}-{level}'
     grid = data['maps'][key]

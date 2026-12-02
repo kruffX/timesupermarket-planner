@@ -1,7 +1,11 @@
 from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from src.game_export import PLANNER_FIELDS, export_game, import_game
+from src.game_save import PresetSlotOccupied, save_game_preset
 
 
 class GamePresetTests(unittest.TestCase):
@@ -63,6 +67,46 @@ class GamePresetTests(unittest.TestCase):
                 self.assertEqual(restored['items'], self.items)
                 self.assertNotIn('challenge', restored)
                 self.assertNotIn('demands', restored)
+
+    def test_direct_export_replaces_only_the_confirmed_slot_file(self):
+        with TemporaryDirectory() as directory:
+            game_dir = Path(directory).resolve()
+            scene = game_dir / 'UserData' / 'Current' / 'Normal' / 'scene_5'
+            (scene / 'layout').mkdir(parents=True)
+            path = game_dir / save_game_preset(game_dir, self.preset)
+            self.assertEqual(path, scene / 'layout' / 'layout_4.json')
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), self.preset)
+
+            replacement = dict(self.preset, szName='新预设')
+            with self.assertRaises(PresetSlotOccupied) as first_notice:
+                save_game_preset(game_dir, replacement)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), self.preset)
+
+            changed = dict(self.preset, szName='游戏内刚保存的预设')
+            path.write_text(json.dumps(changed), encoding='utf-8')
+            with self.assertRaises(PresetSlotOccupied) as second_notice:
+                save_game_preset(game_dir, replacement, overwrite_token=first_notice.exception.overwrite_token)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), changed)
+
+            save_game_preset(game_dir, replacement, overwrite_token=second_notice.exception.overwrite_token)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), replacement)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_missing_scene_and_layout_are_reported_and_left_for_the_user(self):
+        with TemporaryDirectory() as directory:
+            game_dir = Path(directory).resolve()
+            normal = game_dir / 'UserData' / 'Current' / 'Normal'
+            normal.mkdir(parents=True)
+            scene = normal / 'scene_5'
+            for missing in (scene, scene / 'layout'):
+                with self.subTest(missing=missing):
+                    with self.assertRaises(ValueError) as error:
+                        save_game_preset(game_dir, self.preset)
+                    self.assertIn(f'「{missing}」', str(error.exception))
+                    self.assertFalse(missing.exists())
+                    missing.mkdir()
+            filename = save_game_preset(game_dir, self.preset)
+            self.assertTrue((game_dir / filename).is_file())
 
     def test_rejects_foreign_presets_invalid_grades_and_mixed_gems(self):
         foreign = deepcopy(self.preset)
