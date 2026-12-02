@@ -272,11 +272,11 @@ class Handler(BaseHTTPRequestHandler):
                 if direct_export:
                     try:
                         with self.server.export_lock:
-                            written = save_game_preset(self.server.game_dir, preset,
-                                                       overwrite_token=data.get('overwriteToken'))
+                            filename = save_game_preset(self.server.game_dir, preset,
+                                                        overwrite_token=data.get('overwriteToken'))
                     except OSError as error:
                         raise ValueError(f'无法写入游戏预设：{error}') from error
-                    self.send_json(200, {'preset': preset, **written})
+                    self.send_json(200, {'preset': preset, 'file': filename})
                 else:
                     self.send_json(200, preset)
             elif route == '/api/stop':

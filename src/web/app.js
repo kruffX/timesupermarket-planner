@@ -672,8 +672,7 @@ async function exportPreset(writeToGame) {
     const preset = writeToGame ? result.preset : result;
     presetIdentity = {slot: preset.nSlotIndex, name: preset.szName};
     if (writeToGame) {
-      const backup = result.backup ? `。上一份已备份到 ${result.backup}` : '';
-      message(`已写入游戏目录中的 ${result.file}${backup}。`);
+      message(`已写入游戏目录中的 ${result.file}。`);
     } else {
       download(JSON.stringify(preset, null, 2), `layout_${preset.nSlotIndex}.json`, 'application/json');
     }

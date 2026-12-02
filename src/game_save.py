@@ -9,7 +9,7 @@ from .game_export import preset_slot
 
 class PresetSlotOccupied(Exception):
     def __init__(self, slot, overwrite_token):
-        super().__init__(f'槽位 {slot} 已有预设。覆盖时会把原文件备份为 .bak。')
+        super().__init__(f'槽位 {slot} 已有预设。请选择覆盖原预设或换个槽位。')
         self.overwrite_token = overwrite_token
 
 
@@ -42,15 +42,11 @@ def save_game_preset(game_dir, preset, *, overwrite_token=None):
     if target.is_symlink() or (target.exists() and not target.is_file()):
         raise ValueError(f'预设文件路径无效「{target}」。')
 
-    backup = None
-    contents = json.dumps(preset, ensure_ascii=False, indent=2).encode('utf-8')
     if target.is_file():
         previous = target.read_bytes()
         version = sha256(str(target).encode('utf-8') + b'\0' + previous).hexdigest()
         if overwrite_token != version:
             raise PresetSlotOccupied(slot, version)
-        backup = target.with_suffix('.json.bak')
-        _replace_file(backup, previous)
+    contents = json.dumps(preset, ensure_ascii=False, indent=2).encode('utf-8')
     _replace_file(target, contents)
-    return {'file': str(target.relative_to(game_dir)),
-            'backup': str(backup.relative_to(game_dir)) if backup else None}
+    return str(target.relative_to(game_dir))
