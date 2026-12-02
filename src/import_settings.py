@@ -10,12 +10,13 @@ from math import ceil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .game_demand import demand_profile, demands_at_experience
+from .game_demand import demand_profile, demands_at_experience, special_guest_demand
 from .paths import LOCAL_DATA_DIR, maps_path
 from .shelf_gems import gem_catalog
 from .solver import NAMES, bfs, graph
 
 PRAISE_LEVELS = range(1, 14)
+SHOPS = range(1, 8)
 
 
 @contextmanager
@@ -82,6 +83,36 @@ def build_shop_maps(build):
         yield level, grid, coords
 
 
+def read_challenges(read, npc):
+    challenges = {}
+    for shop in SHOPS:
+        try:
+            rows = read_table(read, f'Scene/{shop}/SpecialGuestData.tab')
+        except (FileNotFoundError, KeyError):
+            return {}
+
+        entries = {}
+        for row in rows:
+            if not row['nSpecialGuestID'].isdigit():
+                continue
+            guest = int(row['nSpecialGuestID'])
+            stars = int(row['nLevel'])
+            categories = {name.strip() for name in row['NeedGoods_Type'].split(',')}
+            amount = special_guest_demand(int(row['NeedGoods_Count']), float(row['NeedGoods_Coefficient']))
+            key = f'{guest}-{stars}'
+            if stars < 1 or amount < 1 or categories.difference(NAMES) or key in entries:
+                raise ValueError(f'{shop} 店的挑战需求配置无效')
+            entries[key] = {
+                'guest': guest, 'name': npc[str(guest)]['strTemplateName'], 'stars': stars,
+                'unlockLevel': int(row['nUnlockLevel']),
+                'peak': [amount if name in categories else 0 for name in NAMES],
+            }
+        if not entries:
+            raise ValueError(f'{shop} 店缺少挑战顾客配置')
+        challenges[str(shop)] = entries
+    return challenges
+
+
 def build_data(read):
     npc = {row['nTemplateID']: row for row in read_table(read, 'NpcTemplate.tab')}
     shelves = [
@@ -93,7 +124,7 @@ def build_data(read):
         raise ValueError('普通货架等级表须包含 1–60 级')
     data = {'maps': {}, 'coords': {}, 'seeds': {}, 'demand': {}, 'shelfLevels': shelves,
             'gems': gem_catalog(read_table(read, 'ItemTemplate.tab'))}
-    for shop in range(1, 8):
+    for shop in SHOPS:
         scene = f'Scene/{shop}'
         build = json.loads(read(f'{scene}/buildConstData.json'))
         for level, grid, coords in build_shop_maps(build):
@@ -134,6 +165,9 @@ def build_data(read):
             entry['peak'] = demands_at_experience(profile, profile['threshold'] - 1)
             data['demand'][f'{shop}-{level}'] = entry
             previous = entry
+    challenges = read_challenges(read, npc)
+    if challenges:
+        data['challenges'] = challenges
     return data
 
 
@@ -172,6 +206,8 @@ def load_settings(path, output_dir=LOCAL_DATA_DIR):
         writer.writeheader()
         writer.writerows(data['shelfLevels'])
     print(f'已生成 {len(data["maps"])} 张地图、{len(data["demand"]) * len(NAMES)} 条品类需求和 60 级货架数据。')
+    if 'challenges' in data:
+        print(f'已导入 {sum(map(len, data["challenges"].values()))} 项特殊顾客挑战。')
 
 
 def main():

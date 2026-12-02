@@ -1,17 +1,38 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const data = JSON.parse($('data').textContent);
+const challengeMode = data.mode === 'challenge';
 let g,grid,shop=1,level=1,items=[],blocks=new Set(),path=[],candidate=new Set(),selected=null,tool='select',dir=0,history=[],running=false,zoom=40,bounds,hover=-1,seq=0,timer=null;
 const cats=['水果','饮料','蔬菜','日用','体育','电子','奢侈','服装','电器'],icons=['🍎','🥤','🥬','🧴','🏀','💻','💎','👕','📺'],sizes=['1x1','1x1','1x1','1x2','1x2','1x2','1x2','1x2','2x2'],palette=['#e9a293','#82b8d8','#a9cb8b','#e2bd88','#dba36d','#97afce','#c5a9db','#dcb4c8','#a6b6b4'];
 const canvas=$('canvas'),ctx=canvas.getContext('2d'),TOOL=[['select','↖','选择'],...cats.map((c,i)=>['cat'+i,icons[i],c+' '+sizes[i].replace('x','×')]),['block','▧','阻挡物'],['erase','✕','删除']];let jobId=null,weights=[];const saleTable=data.shelfLevels.map(x=>x.sell),upgradeGold=data.upgradeGold;
 let praiseExp = null;
+let challengeKey = null;
 let presetIdentity = null;
 let continuation = null;
-const JOB_KEY = 'timesupermarket-planner-job';
-const CONTINUATION_KEY = 'timesupermarket-planner-continuation';
+const storageSuffix = challengeMode ? '-challenge' : '';
+const JOB_KEY = 'timesupermarket-planner-job' + storageSuffix;
+const CONTINUATION_KEY = 'timesupermarket-planner-continuation' + storageSuffix;
+
+$('challengeControls').hidden = !challengeMode;
+$('experienceHelp').hidden = challengeMode;
+
+function setChallenge(key) {
+  const entries = data.challenges[shop];
+  challengeKey = Object.hasOwn(entries, key) ? key : Object.keys(entries)[0];
+  const selected = entries[challengeKey];
+  const guests = new Map(Object.values(entries).map(entry => [entry.guest, entry.name]));
+  $('challengeGuest').replaceChildren(...Array.from(guests, ([id, name]) => new Option(name, id)));
+  $('challengeGuest').value = selected.guest;
+  const stars = Object.entries(entries)
+    .filter(([, entry]) => entry.guest === selected.guest)
+    .sort(([, a], [, b]) => a.stars - b.stars)
+    .map(([key, entry]) => new Option(`${entry.stars} 星`, key));
+  $('challengeStars').replaceChildren(...stars);
+  $('challengeStars').value = challengeKey;
+}
 
 function demandEntry() {
-  return data.demand[`${shop}-${level}`];
+  return challengeMode ? data.challenges[shop][challengeKey] : data.demand[`${shop}-${level}`];
 }
 
 function experienceDemands({threshold, start, ceiling}, experience) {
@@ -50,10 +71,11 @@ function referenceDemands() {
 
 function setWeights(values, source) {
   const reference = referenceDemands();
+  const label = challengeMode ? '首领需求' : '单客上界';
   weights = (values ?? reference).slice();
   $('demandSource').textContent = source;
   $('weights').innerHTML = weights.map((value, i) =>
-    `<label class="weightrow"><span>${icons[i]} ${cats[i]}<br><small>单客上界 ${reference[i]}</small></span><input type="number" min="0" max="10000000" value="${value ?? ''}" placeholder="待填" data-cat="${i}" aria-label="${cats[i]}单客目标"></label>`
+    `<label class="weightrow"><span>${icons[i]} ${cats[i]}<br><small>${label} ${reference[i]}</small></span><input type="number" min="0" max="10000000" value="${value ?? ''}" placeholder="待填" data-cat="${i}" aria-label="${cats[i]}单客目标"></label>`
   ).join('');
   for (const input of $('weights').querySelectorAll('input')) {
     input.oninput = () => {
@@ -68,9 +90,10 @@ function setWeights(values, source) {
 
 function setExperienceDemands(experience, values, source) {
   setExperience(experience);
-  setWeights(values, source ?? (praiseExp === null
+  const defaultSource = challengeMode ? `玩家 ${demandEntry().unlockLevel} 级解锁。` : (praiseExp === null
     ? '使用已导入的单客峰值。重新导入 Settings 即可按经验调整。'
-    : '按所选经验的单客随机上界。'));
+    : '按所选经验的单客随机上界。');
+  setWeights(values, source ?? defaultSource);
 }
 
 const gemControls = {facet: 'gemFacet', capacity: 'gemCapacity', sell: 'gemSell'};
@@ -128,7 +151,36 @@ function clearStatus(text = '手动布局 · 尚未进行最优性证明。') {
   $('progress').style.width = '0';
   $('log').textContent = '';
 }
-function loadMap(s,l){if(running)stop();shop=s;level=l;$('shop').value=s;$('level').value=l;grid=data.maps[`${s}-${l}`];g=graph(grid);items=[];blocks=new Set();presetIdentity=null;history=[];selected=null;hover=-1;let rows=g.floor.map(i=>Math.floor(i/g.W)),cols=g.floor.map(i=>i%g.W);bounds={r0:Math.max(0,Math.min(...rows)-1),r1:Math.min(g.H-1,Math.max(...rows)+1),c0:Math.max(0,Math.min(...cols)-1),c1:Math.min(g.W-1,Math.max(...cols)+1)};$('mapInfo').textContent=`原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length-2} 格`;$('boardTitle').textContent=`${s} 店 · ${l} 口碑`;$('undo').disabled=true;clearStatus('尚未运行自动求解。');setExperienceDemands();refresh();fit();message();}
+function loadMap(s, l, challenge = s === shop ? challengeKey : null) {
+  if (running) stop();
+  shop = s;
+  level = l;
+  $('shop').value = s;
+  $('level').value = l;
+  grid = data.maps[`${s}-${l}`];
+  g = graph(grid);
+  items = [];
+  blocks = new Set();
+  presetIdentity = null;
+  history = [];
+  selected = null;
+  hover = -1;
+  const rows = g.floor.map(i => Math.floor(i / g.W));
+  const cols = g.floor.map(i => i % g.W);
+  bounds = {
+    r0: Math.max(0, Math.min(...rows) - 1), r1: Math.min(g.H - 1, Math.max(...rows) + 1),
+    c0: Math.max(0, Math.min(...cols) - 1), c1: Math.min(g.W - 1, Math.max(...cols) + 1),
+  };
+  $('mapInfo').textContent = `原图 ${g.H} × ${g.W} · 可摆地面 ${g.floor.length - 2} 格`;
+  $('boardTitle').textContent = `${s} 店 · ${l} 口碑`;
+  $('undo').disabled = true;
+  clearStatus('尚未运行自动求解。');
+  if (challengeMode) setChallenge(challenge);
+  setExperienceDemands();
+  refresh();
+  fit();
+  message();
+}
 function occupied(){let m=new Map();for(let a of items)for(let i of footprint(g,a))m.set(i,a);return m;}
 function blockedCells(shelves, obstacles) {
   const used = new Set(obstacles);
@@ -314,10 +366,17 @@ function edit(i,erase=false){if(running||i<0||g.flat[i]!==0)return;let o=occupie
 function rotate(){if(running)return;if(selected){let a={...selected,dir:(selected.dir+1)%4};if(a.k==='1x2'){[a.w,a.h]=[a.h,a.w];}if(!valid(a,selected)){message('旋转后越界或发生重叠');return;}remember();let old=history.at(-1);for(let i of footprint(g,a))blocks.delete(i);items[items.indexOf(selected)]=a;selected=a;refresh();if(!path.length){restore(old);history.pop();$('undo').disabled=!history.length;message('旋转会堵死通道，已撤销');return;}clearStatus();}else{dir=(dir+1)%4;message('新货架方向：'+['上','右','下','左'][dir]);draw();}}
 function locate(e){let r=canvas.getBoundingClientRect(),c=Math.floor((e.clientX-r.left)/zoom)+bounds.c0,y=Math.floor((e.clientY-r.top)/zoom)+bounds.r0;if(c<bounds.c0||c>bounds.c1||y<bounds.r0||y>bounds.r1)return -1;return y*g.W+c;}
 canvas.onclick=e=>edit(locate(e));canvas.oncontextmenu=e=>{e.preventDefault();edit(locate(e),true);};canvas.onmousemove=e=>{let i=locate(e);if(i!==hover){hover=i;$('coord').textContent=i<0?'坐标 —':`行 ${Math.floor(i/g.W)+1} · 列 ${i%g.W+1}`;draw();}};canvas.onmouseleave=()=>{hover=-1;draw();};
-function configuration(){return {shop,level,praiseExp,demands:weights.slice(),gems:{...gemSelection},confirmed:true,maxLevel:Math.max(10,Math.min(60,Math.floor((+$('maxLevel').value||60)/10)*10)),seconds:Math.max(1,Math.min(86400,Number($('seconds').value)||60)),workers:Math.max(1,Math.min(32,Math.floor(+$('workers').value||4)))};}
+function configuration() {
+  return {
+    shop, level, praiseExp, challenge: challengeKey, demands: weights.slice(), gems: {...gemSelection}, confirmed: true,
+    maxLevel: Math.max(10, Math.min(60, Math.floor((+$('maxLevel').value || 60) / 10) * 10)),
+    seconds: Math.max(1, Math.min(86400, Number($('seconds').value) || 60)),
+    workers: Math.max(1, Math.min(32, Math.floor(+$('workers').value || 4))),
+  };
+}
 function searchKey(config) {
-  const {shop, level, praiseExp, demands, gems, maxLevel} = config;
-  return JSON.stringify([shop, level, praiseExp, demands, gems.facet, gems.capacity, gems.sell, maxLevel]);
+  const {shop, level, praiseExp, challenge, demands, gems, maxLevel} = config;
+  return JSON.stringify([shop, level, praiseExp, challenge, demands, gems.facet, gems.capacity, gems.sell, maxLevel]);
 }
 function lock(on){running=on;for(let el of document.querySelectorAll('#controls input,#controls select,#controls button'))el.disabled=on;for(let id of ['gameImport','png','gameExport'])$(id).disabled=on;$('stop').disabled=!on;$('solve').disabled=on;$('undo').disabled=on||!history.length;}
 function applyResult(res) {
@@ -447,7 +506,9 @@ function resumeJob() {
     const {config, initialLayout, id} = session;
     if (!/^[a-f0-9]{32}$/.test(id) || !data.maps[`${config.shop}-${config.level}`])
       throw Error('无效的求解记录');
-    loadMap(config.shop, config.level);
+    if (challengeMode && !Object.hasOwn(data.challenges[config.shop], config.challenge))
+      throw Error('无效的挑战求解记录');
+    loadMap(config.shop, config.level, config.challenge);
     setExperienceDemands(config.praiseExp ?? session.praiseExp, config.demands, '已恢复之前的求解目标。');
     config.praiseExp = praiseExp;
     $('maxLevel').value = config.maxLevel;
@@ -503,7 +564,8 @@ $('file').onchange = async () => {
     const layout = legacy ? parseLayoutFile(contents, data.maps, sizes) : await api('/api/import', contents);
     if (running || request !== importRequest) return;
     setGems(layout.gems);
-    loadMap(layout.shop, layout.level);
+    loadMap(layout.shop, layout.level, layout.challenge);
+    if (challengeMode && legacy) layout.demands = null;
     setExperienceDemands(layout.praiseExp, layout.demands, layout.demands ? '从布局恢复的设计需求。' : undefined);
     restore({...layout, preset: legacy ? null : {slot: layout.slot, name: layout.name}});
     clearStatus(legacy ? '已导入旧版工作台布局。' : '已导入游戏预设，评价和统计按当前布置计算。');
@@ -525,6 +587,18 @@ function changeExperience(experience) {
   clearStatus('口碑经验已修改，需重新求解。');
   message();
 }
+function changeChallenge(key) {
+  setChallenge(key);
+  setExperienceDemands();
+  updateStats();
+  clearStatus('挑战目标已修改，需重新求解。');
+  message();
+}
+$('challengeGuest').onchange = event => {
+  const key = Object.keys(data.challenges[shop]).find(key => key.startsWith(event.target.value + '-'));
+  changeChallenge(key);
+};
+$('challengeStars').onchange = event => changeChallenge(event.target.value);
 $('praiseExp').oninput = event => changeExperience(event.target.valueAsNumber);
 $('praiseExpInput').onchange = event => {
   const input = event.target;
@@ -536,7 +610,8 @@ $('praiseExpInput').onchange = event => {
   changeExperience(input.valueAsNumber);
 };
 $('gameExport').onclick = () => {
-  $('presetName').value = presetIdentity?.name || `${shop}店${level}口碑-升级金币优化`;
+  const suffix = challengeMode ? `${demandEntry().name}${demandEntry().stars}星挑战` : '升级金币优化';
+  $('presetName').value = presetIdentity?.name || `${shop}店${level}口碑-${suffix}`;
   $('slot').value = presetIdentity?.slot ?? 2;
   const {x, y} = data.coords[`${shop}-${level}`];
   $('exportInfo').textContent = `自动坐标偏移 (${x}, ${y}) · ${items.length} 件货架 / ${blocks.size} 个路障。`;
@@ -555,7 +630,7 @@ $('doExport').onclick = async () => {
       slot: slot.valueAsNumber,
       name: $('presetName').value,
       gems: {...gemSelection},
-      planner: {praiseExp, demands: weights.slice()},
+      planner: {...(challengeMode ? {challenge: challengeKey} : {praiseExp}), demands: weights.slice()},
     };
     const preset = await api('/api/export', {shop, level, items, blocks: [...blocks], config});
     presetIdentity = {slot: preset.nSlotIndex, name: preset.szName};
