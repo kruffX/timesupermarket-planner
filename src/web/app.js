@@ -613,7 +613,7 @@ $('praiseExpInput').onchange = event => {
 const exportDialog = $('exportDialog');
 const exportToGame = exportDialog.dataset.directExport === 'true';
 const exportSlot = $('slot');
-const exportControls = ['doExport', 'downloadExport', 'cancelExport', 'presetName', 'slot'].map($);
+const exportControls = ['doExport', 'cancelExport', 'presetName', 'slot'].map($);
 let overwriteToken = null;
 
 function setExportPrompt(text, token = null) {
@@ -621,7 +621,6 @@ function setExportPrompt(text, token = null) {
   $('exportInfo').textContent = text;
   $('doExport').textContent = token ? '覆盖并写入' : '生成 JSON';
   $('cancelExport').textContent = token ? '换个槽位' : '取消';
-  $('downloadExport').hidden = !exportToGame || Boolean(token);
 }
 
 $('exportHint').textContent = exportToGame
@@ -652,7 +651,7 @@ exportDialog.oncancel = event => {
   if ($('doExport').disabled) event.preventDefault();
 };
 
-async function exportPreset(writeToGame) {
+async function exportPreset() {
   if (!exportSlot.validity.valid || !Number.isInteger(exportSlot.valueAsNumber)) {
     setExportPrompt('槽位索引须为 0–4 的整数。');
     return;
@@ -665,26 +664,25 @@ async function exportPreset(writeToGame) {
       gems: {...gemSelection},
       planner: {...(challengeMode ? {challenge: challengeKey} : {praiseExp}), demands: weights.slice()},
     };
-    const endpoint = writeToGame ? '/api/export-to-game' : '/api/export';
+    const endpoint = exportToGame ? '/api/export-to-game' : '/api/export';
     const request = {shop, level, items, blocks: [...blocks], config};
-    if (writeToGame && overwriteToken) request.overwriteToken = overwriteToken;
+    if (exportToGame && overwriteToken) request.overwriteToken = overwriteToken;
     const result = await api(endpoint, request);
-    const preset = writeToGame ? result.preset : result;
+    const preset = exportToGame ? result.preset : result;
     presetIdentity = {slot: preset.nSlotIndex, name: preset.szName};
-    if (writeToGame) {
+    if (exportToGame) {
       message(`已写入游戏目录中的 ${result.file}。`);
     } else {
       download(JSON.stringify(preset, null, 2), `layout_${preset.nSlotIndex}.json`, 'application/json');
     }
     exportDialog.close();
   } catch (error) {
-    const token = writeToGame && error.status === 409 ? error.payload?.overwriteToken : null;
+    const token = exportToGame && error.status === 409 ? error.payload?.overwriteToken : null;
     setExportPrompt(token ? error.message : '导出失败：' + error.message, token);
   } finally {
     for (const control of exportControls) control.disabled = false;
     if (overwriteToken && exportDialog.open) $('cancelExport').focus();
   }
 }
-$('doExport').onclick = () => exportPreset(exportToGame);
-$('downloadExport').onclick = () => exportPreset(false);
+$('doExport').onclick = exportPreset;
 $('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});if (!resumeJob()) loadMap(1,1);setTool('select');api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));
