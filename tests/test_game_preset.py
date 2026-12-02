@@ -47,6 +47,23 @@ class GamePresetTests(unittest.TestCase):
         self.assertNotIn('demands', result)
         self.assertNotIn('praiseExp', result)
 
+    def test_challenge_preset_uses_the_base_game_format_and_keeps_its_own_targets(self):
+        challenge = dict(self.data, mode='challenge', challenges={'5': {'1001-1': {}}})
+        demands = [90] + [0] * 8
+        preset = export_game(challenge, 5, 1, self.items, self.blocks, {
+            'gems': self.gems, 'planner': {'challenge': '1001-1', 'demands': demands},
+        })
+        self.assertEqual(preset['szModID'], '')
+        self.assertEqual(preset['doodadLayoutDataList'], self.preset['doodadLayoutDataList'])
+        restored = import_game(challenge, preset)
+        self.assertEqual((restored['challenge'], restored['demands']), ('1001-1', demands))
+        for data, other_mode_preset in ((self.data, preset), (challenge, self.preset)):
+            with self.subTest(mode=data.get('mode', 'normal')):
+                restored = import_game(data, other_mode_preset)
+                self.assertEqual(restored['items'], self.items)
+                self.assertNotIn('challenge', restored)
+                self.assertNotIn('demands', restored)
+
     def test_rejects_foreign_presets_invalid_grades_and_mixed_gems(self):
         foreign = deepcopy(self.preset)
         del foreign[PLANNER_FIELDS]

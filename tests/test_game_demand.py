@@ -2,6 +2,7 @@ import json
 import unittest
 
 from src.game_demand import MAX_PRAISE_THRESHOLD, demand_profile, demands_at_experience, peak_demands
+from src.import_settings import read_challenges
 from src.paths import maps_path
 
 
@@ -9,6 +10,22 @@ D = json.loads(maps_path().read_text(encoding='utf-8'))
 
 
 class GameDemandTests(unittest.TestCase):
+    def test_challenge_targets_use_the_selected_stars_and_float32_truncation(self):
+        table = (
+            'nSpecialGuestID\tnLevel\tnUnlockLevel\tNeedGoods_Type\tNeedGoods_Count\tNeedGoods_Coefficient\n'
+            '1001\t1\t8\t水果,饮料\t600\t0.1\n'
+            '1001\t4\t8\t水果,蔬菜\t600\t0.78\n'
+        ).encode('utf-8')
+        files = {f'Scene/{shop}/SpecialGuestData.tab': table for shop in range(1, 8)}
+        npc = {'1001': {'strTemplateName': '测试顾客'}}
+        challenges = read_challenges(files.__getitem__, npc)
+        self.assertEqual(len(challenges), 7)
+        self.assertEqual(challenges['1']['1001-1']['peak'], [60, 60] + [0] * 7)
+        self.assertEqual(challenges['1']['1001-4']['peak'], [467, 0, 467] + [0] * 6)
+        self.assertEqual(challenges['1']['1001-4']['unlockLevel'], 8)
+        del files['Scene/7/SpecialGuestData.tab']
+        self.assertEqual(read_challenges(files.__getitem__, npc), {})
+
     def test_peak_targets_on_all_maps(self):
         self.assertEqual(len(D['demand']), 91)
         for key, entry in D['demand'].items():

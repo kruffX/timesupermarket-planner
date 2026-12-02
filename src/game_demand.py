@@ -1,4 +1,4 @@
-"""Per-customer request ceilings from the ordinary game 1.0.15 rules."""
+"""Per-customer demand in ordinary rounds and special guest challenges."""
 
 from math import ceil
 from struct import Struct
@@ -10,6 +10,11 @@ MAX_PRAISE_THRESHOLD = 2_147_483_647
 
 def _float32(value):
     return FLOAT32.unpack(FLOAT32.pack(value))[0]
+
+
+def special_guest_demand(count, coefficient):
+    """The boss buys the full configured amount. Escorts buy half that amount."""
+    return int(_float32(_float32(count) * _float32(coefficient)))
 
 
 def _configured_averages(entry):

@@ -19,6 +19,7 @@ from .solver import LEVELS, graph, shelf_upgrade_costs, solve_joint
 WEB_DIR = Path(__file__).with_name('web')
 JSON_TYPE = 'application/json; charset=utf-8'
 CONTINUABLE = {'STOPPED', 'FEASIBLE', 'UNKNOWN'}
+MODE_NAMES = {'normal': '普通', 'challenge': '挑战'}
 
 
 class ContinuationUnavailable(ValueError):
@@ -26,16 +27,23 @@ class ContinuationUnavailable(ValueError):
 
 
 class PlannerServer(ThreadingHTTPServer):
-    def __init__(self, maps, port):
+    def __init__(self, maps, port, mode='normal'):
         if not maps.is_file():
             raise ValueError('请先运行 python3 import_settings.py <Settings 目录或 ZIP>，生成本地地图数据。')
         self.data = json.loads(maps.read_text(encoding='utf-8'))
+        if mode == 'challenge' and not self.data.get('challenges'):
+            raise ValueError('本地数据缺少特殊顾客挑战表。'
+                             '请运行 python3 import_settings.py <游戏的 Settings 目录或完整 ZIP>。')
+        if mode == 'normal':
+            self.data.pop('challenges', None)
+        self.data['mode'] = mode
         self.sales = [row['sell'] for row in self.data['shelfLevels']]
         self.stocks = [row['capacity'] for row in self.data['shelfLevels']]
         self.upgrade_gold = shelf_upgrade_costs(self.data['shelfLevels'])
         self.data['upgradeGold'] = self.upgrade_gold
         payload = json.dumps(self.data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
-        self.html = (WEB_DIR / 'index.template.html').read_text(encoding='utf-8').replace('__DATA__', payload, 1)
+        template = (WEB_DIR / 'index.template.html').read_text(encoding='utf-8')
+        self.html = template.replace('__MODE__', MODE_NAMES[mode]).replace('__DATA__', payload, 1)
         self.assets = {}
         for name in ('core.js', 'layout_file.js', 'app.js', 'theme.js', 'theme.css'):
             media = 'text/css' if name.endswith('.css') else 'text/javascript'
@@ -48,13 +56,20 @@ class PlannerServer(ThreadingHTTPServer):
             self.hosts.update({'127.0.0.1', 'localhost'})
 
     def start_job(self, request):
-        key = f"{int(request['shop'])}-{int(request['level'])}"
+        shop = int(request['shop'])
+        key = f"{shop}-{int(request['level'])}"
         grid = self.data['maps'][key]
         demands = request['demands']
         max_level = int(request.get('maxLevel', 60))
         seconds = float(request.get('seconds', 60))
         workers = int(request.get('workers', 4))
         experience = request.get('praiseExp')
+        challenge = request.get('challenge')
+        if self.data['mode'] == 'challenge':
+            if not isinstance(challenge, str) or challenge not in self.data['challenges'][str(shop)]:
+                raise ValueError('请选择本店的挑战顾客和星级')
+        elif challenge is not None:
+            raise ValueError('请用 --mode=challenge 启动工作台')
         if experience is not None and (type(experience) is not int or experience < 0):
             raise ValueError('口碑经验非法')
         if request.get('confirmed') is not True:
@@ -71,11 +86,13 @@ class PlannerServer(ThreadingHTTPServer):
         required = sum((goal + max_sale - 1) // max_sale for goal in demands)
         upper = gems.contact_upper_bound(walkable)
         if required > upper:
+            guidance = ('可调整个别品类目标。' if self.data['mode'] == 'challenge'
+                        else '可调低口碑经验或个别品类目标。')
             raise ValueError(f'当前目标和等级上限超出模型能力：至少需 {required} 个接触面，'
-                             f'几何理论上限 {upper}。可调低口碑经验或个别品类目标。')
+                             f'几何理论上限 {upper}。{guidance}')
 
         job_id = uuid.uuid4().hex
-        configuration = (key, experience, tuple(demands), max_level, gems)
+        configuration = (key, experience, challenge, tuple(demands), max_level, gems)
         resume_id = request.get('resumeId')
         incumbent, search_round = None, 0
         with self.lock:
@@ -240,14 +257,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--mode', choices=MODE_NAMES, default='normal',
+                        help='normal 为普通模式（默认），challenge 为挑战模式')
     args = parser.parse_args()
+    mode = args.mode
     try:
-        server = PlannerServer(maps_path(), args.port)
+        server = PlannerServer(maps_path(), args.port, mode)
     except (OSError, ValueError, OverflowError) as error:
         parser.exit(1, f'{error}\n')
     with server:
         url = f'http://127.0.0.1:{server.server_port}/'
-        print('时光超市布局规划器', url, flush=True)
+        print(f'时光超市布局规划器 · {MODE_NAMES[mode]}模式', url, flush=True)
         if not args.no_browser:
             webbrowser.open(url)
         try:

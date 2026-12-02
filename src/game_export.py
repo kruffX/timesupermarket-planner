@@ -60,6 +60,20 @@ def planner_context(value, profile):
     return result
 
 
+def preset_context(data, shop, level, value):
+    if not isinstance(value, dict):
+        return {}
+    if data.get('mode') == 'challenge':
+        challenge = value.get('challenge')
+        if isinstance(challenge, str) and challenge in data['challenges'][str(shop)]:
+            return {'challenge': challenge, **planner_context(value, None)}
+        return {}
+    if 'challenge' in value:
+        return {}
+    profile = data.get('demand', {}).get(f'{shop}-{level}', {}).get('experience')
+    return planner_context(value, profile)
+
+
 def export_game(data, shop, level, items, blocks, config):
     if not isinstance(config, dict):
         raise ValueError('预设配置无效')
@@ -96,8 +110,7 @@ def export_game(data, shop, level, items, blocks, config):
         'nCreateTime': int(time.time()),
         'doodadLayoutDataList': doodads,
     }
-    profile = data.get('demand', {}).get(key, {}).get('experience')
-    preset[PLANNER_FIELDS] = {'version': 1, **planner_context(config.get('planner'), profile)}
+    preset[PLANNER_FIELDS] = {'version': 1, **preset_context(data, shop, level, config.get('planner'))}
     return preset
 
 
@@ -168,7 +181,6 @@ def _decode_preset(data, preset):
     used = layout_occupancy(height, width, flat, items, blocks)
     if not items or not bfs(neighbors, start, finish, used):
         raise ValueError('预设需要至少一件货架和连通的购物路线')
-    profile = data.get('demand', {}).get(key, {}).get('experience')
     return dict(shop=shop, level=level, items=items, blocks=blocks, gems=gem_ids(gems),
                 slot=slot, name=preset.get('szName') if isinstance(preset.get('szName'), str) else '',
-                **planner_context(context, profile))
+                **preset_context(data, shop, level, context))
