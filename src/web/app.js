@@ -130,7 +130,20 @@ for (const [slot, control] of Object.entries(gemControls)) {
 }
 setGems();
 
-for(let i=1;i<=7;i++)$('shop').add(new Option(i+' 店',i));for(let i=1;i<=13;i++)$('level').add(new Option(i+' 口碑',i));
+const levelsByShop = new Map();
+let mapCount = 0;
+for (const key of Object.keys(data.maps)) {
+  const [shopId, praise] = key.split('-').map(Number);
+  if (challengeMode && !data.challenges[shopId]) continue;
+  if (!levelsByShop.has(shopId)) levelsByShop.set(shopId, []);
+  levelsByShop.get(shopId).push(praise);
+  mapCount++;
+}
+$('mapCount').textContent = mapCount;
+for (const shopId of [...levelsByShop.keys()].sort((a, b) => a - b)) {
+  $('shop').add(new Option(`${shopId} 店`, shopId));
+  levelsByShop.get(shopId).sort((a, b) => a - b);
+}
 for(let [id,icon,label] of TOOL){let b=document.createElement('button');b.className='tool';b.dataset.tool=id;b.innerHTML=`<span class="ico">${icon}</span>${label}`;b.onclick=()=>setTool(id);$('tools').append(b);}
 function setTool(t){tool=t;selected=null;for(let b of $('tools').children)b.classList.toggle('sel',b.dataset.tool===t);draw();updateStats();}
 function message(s=''){$('message').textContent=s;}
@@ -153,9 +166,12 @@ function clearStatus(text = '手动布局 · 尚未进行最优性证明。') {
 }
 function loadMap(s, l, challenge = s === shop ? challengeKey : null) {
   if (running) stop();
+  const levels = levelsByShop.get(s);
+  if (!levels.includes(l)) l = levels[0];
   shop = s;
   level = l;
   $('shop').value = s;
+  $('level').replaceChildren(...levels.map(praise => new Option(`${praise} 口碑`, praise)));
   $('level').value = l;
   grid = data.maps[`${s}-${l}`];
   g = graph(grid);
@@ -507,7 +523,7 @@ function resumeJob() {
     const {config, initialLayout, id} = session;
     if (!/^[a-f0-9]{32}$/.test(id) || !data.maps[`${config.shop}-${config.level}`])
       throw Error('无效的求解记录');
-    if (challengeMode && !Object.hasOwn(data.challenges[config.shop], config.challenge))
+    if (challengeMode && !Object.hasOwn(data.challenges[config.shop] ?? {}, config.challenge))
       throw Error('无效的挑战求解记录');
     loadMap(config.shop, config.level, config.challenge);
     setExperienceDemands(config.praiseExp ?? session.praiseExp, config.demands, '已恢复之前的求解目标。');
@@ -564,6 +580,7 @@ $('file').onchange = async () => {
     const legacy = typeof contents?.format === 'string';
     const layout = legacy ? parseLayoutFile(contents, data.maps, sizes) : await api('/api/import', contents);
     if (running || request !== importRequest) return;
+    if (!levelsByShop.has(layout.shop)) throw Error('该店铺缺少挑战顾客配置。');
     setGems(layout.gems);
     loadMap(layout.shop, layout.level, layout.challenge);
     if (challengeMode && legacy) layout.demands = null;
@@ -685,4 +702,4 @@ async function exportPreset() {
   }
 }
 $('doExport').onclick = exportPreset;
-$('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});if (!resumeJob()) loadMap(1,1);setTool('select');api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));
+$('shop').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('level').onchange=() =>loadMap(+$('shop').value,+$('level').value);$('reset').onclick=()=>{remember();items=[];blocks.clear();selected=null;refresh();clearStatus();};$('undo').onclick=()=>{if(history.length){restore(history.pop());$('undo').disabled=!history.length;clearStatus();}};$('fit').onclick=fit;$('plus').onclick=()=>{zoom=Math.min(100,zoom+5);draw();};$('minus').onclick=()=>{zoom=Math.max(12,zoom-5);draw();};$('showSpace').onchange=draw;$('rotate').onclick=rotate;$('manualLevel').onchange=()=>{if(selected&&!running){remember();selected.lv=Math.max(10,Math.min(60,Math.ceil((+$('manualLevel').value||10)/10)*10));refresh();clearStatus();}};$('solve').onclick=solve;$('stop').onclick=stop;window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)||running)return;if(e.key.toLowerCase()==='r')rotate();});if (!resumeJob()) loadMap(Number($('shop').value), 1);setTool('select');api('/api/health').then(d=>{if(!d.ortools)message('OR-Tools 尚未安装，手动编辑与导出仍可用。请安装 requirements.txt。');}).catch(e=>message(e.message));

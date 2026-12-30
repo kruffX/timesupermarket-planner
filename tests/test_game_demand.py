@@ -1,5 +1,8 @@
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from src.game_demand import MAX_PRAISE_THRESHOLD, demand_profile, demands_at_experience, peak_demands
 from src.import_settings import build_data, open_settings, read_challenges
@@ -10,9 +13,35 @@ D = json.loads(maps_path().read_text(encoding='utf-8'))
 
 
 class GameDemandTests(unittest.TestCase):
+    def test_shop_list_excludes_editor_scenes_and_levels_follow_the_tables(self):
+        with TemporaryDirectory() as directory, ZipFile(PROJECT_ROOT / 'data' / 'Settings.zip') as source:
+            path = Path(directory) / 'settings.zip'
+            with ZipFile(path, 'w') as archive:
+                archive.writestr('Normal/SceneList.tab', 'nSceneID\n10\n')
+                archive.writestr('Normal/Scene/999/buildConstData.json', '{}')
+                for name in source.namelist():
+                    relative = name.removeprefix('Settings/')
+                    if relative.startswith('Normal/Scene/') and not relative.startswith('Normal/Scene/1/'):
+                        continue
+                    content = source.read(name)
+                    if relative.endswith('buildConstData.json'):
+                        build = json.loads(content)
+                        build['data'] = build['data'][:1]
+                        content = json.dumps(build)
+                    elif relative.endswith('sceneConstDataList.tab'):
+                        content = b'\n'.join(content.splitlines()[:2])
+                    elif relative.endswith('customerConstData.tab'):
+                        content = b'\n'.join(content.splitlines()[:3])
+                    archive.writestr(relative.replace('Scene/1/', 'Scene/10/'), content)
+            with open_settings(path) as (read, shops):
+                data = build_data(read, shops)
+            self.assertEqual(list(data['maps']), ['10-1'])
+            self.assertEqual(list(data['demand']), ['10-1'])
+            self.assertEqual(list(data['challenges']), ['10'])
+
     def test_bundled_settings_include_both_game_modes(self):
-        with open_settings(PROJECT_ROOT / 'data' / 'Settings.zip') as read:
-            data = build_data(read)
+        with open_settings(PROJECT_ROOT / 'data' / 'Settings.zip') as (read, shops):
+            data = build_data(read, shops)
         self.assertEqual(len(data['maps']), 91)
         self.assertEqual(len(data['demand']), 91)
         self.assertEqual(sum(map(len, data['challenges'].values())), 250)
@@ -25,16 +54,16 @@ class GameDemandTests(unittest.TestCase):
         ).encode('utf-8')
         files = {f'Scene/{shop}/SpecialGuestData.tab': table for shop in range(1, 8)}
         npc = {'1001': {'strTemplateName': '测试顾客'}}
-        challenges = read_challenges(files.__getitem__, npc)
+        challenges = read_challenges(files.__getitem__, npc, range(1, 8))
         self.assertEqual(len(challenges), 7)
         self.assertEqual(challenges['1']['1001-1']['peak'], [60, 60] + [0] * 7)
         self.assertEqual(challenges['1']['1001-4']['peak'], [467, 0, 467] + [0] * 6)
         self.assertEqual(challenges['1']['1001-4']['unlockLevel'], 8)
         del files['Scene/7/SpecialGuestData.tab']
-        self.assertEqual(read_challenges(files.__getitem__, npc), {})
+        self.assertEqual(len(read_challenges(files.__getitem__, npc, range(1, 8))), 6)
 
     def test_peak_targets_on_all_maps(self):
-        self.assertEqual(len(D['demand']), 91)
+        self.assertEqual(D['demand'].keys(), D['maps'].keys())
         for key, entry in D['demand'].items():
             peak = entry['peak']
             self.assertEqual(len(peak), 9, key)

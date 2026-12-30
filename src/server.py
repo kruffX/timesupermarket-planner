@@ -85,7 +85,7 @@ class PlannerServer(ThreadingHTTPServer):
         experience = request.get('praiseExp')
         challenge = request.get('challenge')
         if self.data['mode'] == 'challenge':
-            if not isinstance(challenge, str) or challenge not in self.data['challenges'][str(shop)]:
+            if not isinstance(challenge, str) or challenge not in self.data['challenges'].get(str(shop), {}):
                 raise ValueError('请选择本店的挑战顾客和星级')
         elif challenge is not None:
             raise ValueError('请用 --mode=challenge 启动工作台')
