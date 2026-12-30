@@ -21,6 +21,8 @@ class GameDemandTests(unittest.TestCase):
                 archive.writestr('Normal/Scene/999/buildConstData.json', '{}')
                 for name in source.namelist():
                     relative = name.removeprefix('Settings/')
+                    if relative == 'Normal/SceneList.tab':
+                        continue
                     if relative.startswith('Normal/Scene/') and not relative.startswith('Normal/Scene/1/'):
                         continue
                     content = source.read(name)
@@ -42,9 +44,11 @@ class GameDemandTests(unittest.TestCase):
     def test_bundled_settings_include_both_game_modes(self):
         with open_settings(PROJECT_ROOT / 'data' / 'Settings.zip') as (read, shops):
             data = build_data(read, shops)
-        self.assertEqual(len(data['maps']), 91)
-        self.assertEqual(len(data['demand']), 91)
-        self.assertEqual(sum(map(len, data['challenges'].values())), 250)
+        self.assertEqual(len(data['maps']), 104)
+        self.assertEqual(data['demand'].keys(), data['maps'].keys())
+        self.assertEqual(sum(map(len, data['challenges'].values())), 255)
+        self.assertEqual(data['demand']['8-1']['peak'][3:5], [475, 475])
+        self.assertEqual(data['challenges']['8']['1030-5']['peak'][4], 25000)
 
     def test_challenge_targets_use_the_selected_stars_and_float32_truncation(self):
         table = (
