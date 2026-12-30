@@ -10,7 +10,7 @@ D=json.loads(maps_path().read_text(encoding='utf-8'));SALES=[r['sell'] for r in 
 UPGRADE_GOLD = shelf_upgrade_costs(D['shelfLevels'])
 class Tests(unittest.TestCase):
     def test_maps_and_demand(self):
-        self.assertEqual(len(D['maps']),91);self.assertEqual(len(D['demand']),91)
+        self.assertEqual(D['maps'].keys(), D['demand'].keys())
         for key,g in D['maps'].items():
             _,_,_,_,adj,s,t=graph(g);self.assertTrue(bfs(adj,s,t));self.assertEqual(len(D['demand'][key]['estimated']),9)
         self.assertEqual(D['demand']['2-3']['estimated'],[0,300,250,150,0,0,0,0,0])

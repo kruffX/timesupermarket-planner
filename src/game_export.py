@@ -65,7 +65,7 @@ def preset_context(data, shop, level, value):
         return {}
     if data.get('mode') == 'challenge':
         challenge = value.get('challenge')
-        if isinstance(challenge, str) and challenge in data['challenges'][str(shop)]:
+        if isinstance(challenge, str) and challenge in data['challenges'].get(str(shop), {}):
             return {'challenge': challenge, **planner_context(value, None)}
         return {}
     if 'challenge' in value:

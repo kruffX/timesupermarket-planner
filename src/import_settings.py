@@ -15,9 +15,6 @@ from .paths import LOCAL_DATA_DIR, maps_path
 from .shelf_gems import gem_catalog
 from .solver import NAMES, bfs, graph
 
-PRAISE_LEVELS = range(1, 14)
-SHOPS = range(1, 8)
-
 
 @contextmanager
 def open_settings(path):
@@ -26,14 +23,18 @@ def open_settings(path):
         for prefix in prefixes:
             source = path / prefix
             if (source / 'NpcTemplate.tab').is_file():
-                yield lambda name: (source / name).read_bytes()
+                read = lambda name: (source / name).read_bytes()
+                maps = (file.relative_to(source).as_posix() for file in source.glob('Scene/*/buildConstData.json'))
+                yield read, shop_ids(read, maps)
                 return
     elif path.is_file() and zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
             for prefix in prefixes:
                 if prefix + 'NpcTemplate.tab' in names:
-                    yield lambda name: archive.read(prefix + name)
+                    read = lambda name: archive.read(prefix + name)
+                    maps = (name[len(prefix):] for name in names if name.startswith(prefix))
+                    yield read, shop_ids(read, maps)
                     return
     raise ValueError('找不到普通模式的配置。请选择游戏的 Settings 目录或 Settings ZIP。')
 
@@ -42,8 +43,26 @@ def read_table(read, name):
     return list(csv.DictReader(io.StringIO(read(name).decode('utf-8-sig')), delimiter='\t'))
 
 
-def build_shop_maps(build):
-    commands_by_level = {level: [] for level in PRAISE_LEVELS}
+def shop_ids(read, files):
+    # The game lists playable shops separately from editor scenes. Older bundles omit this list.
+    try:
+        rows = read_table(read, 'SceneList.tab')
+    except (FileNotFoundError, KeyError):
+        ids = []
+        for name in files:
+            parts = name.split('/')
+            if len(parts) == 3 and parts[0] == 'Scene' and parts[2] == 'buildConstData.json':
+                ids.append(parts[1])
+    else:
+        ids = [row['nSceneID'] for row in rows]
+    shops = sorted({int(value) for value in ids if value.isdecimal() and int(value) > 0})
+    if not shops:
+        raise ValueError('配置中没有可用的店铺')
+    return shops
+
+
+def build_shop_maps(build, levels):
+    commands_by_level = {level: [] for level in levels}
     for stage in build['data']:
         commands_by_level[stage['nUnlockPraiseLevel']].extend(stage['CommandList'])
     initial = {command['type']: command['Params'] for command in commands_by_level[1]}
@@ -83,13 +102,13 @@ def build_shop_maps(build):
         yield level, grid, coords
 
 
-def read_challenges(read, npc):
+def read_challenges(read, npc, shops):
     challenges = {}
-    for shop in SHOPS:
+    for shop in shops:
         try:
             rows = read_table(read, f'Scene/{shop}/SpecialGuestData.tab')
         except (FileNotFoundError, KeyError):
-            return {}
+            continue
 
         entries = {}
         for row in rows:
@@ -107,13 +126,12 @@ def read_challenges(read, npc):
                 'unlockLevel': int(row['nUnlockLevel']),
                 'peak': [amount if name in categories else 0 for name in NAMES],
             }
-        if not entries:
-            raise ValueError(f'{shop} 店缺少挑战顾客配置')
-        challenges[str(shop)] = entries
+        if entries:
+            challenges[str(shop)] = entries
     return challenges
 
 
-def build_data(read):
+def build_data(read, shops):
     npc = {row['nTemplateID']: row for row in read_table(read, 'NpcTemplate.tab')}
     shelves = [
         {'level': int(row['Level']), 'sell': int(row['SellCount']), 'gold': int(row['NeedGold']),
@@ -124,23 +142,23 @@ def build_data(read):
         raise ValueError('普通货架等级表须包含 1–60 级')
     data = {'maps': {}, 'coords': {}, 'seeds': {}, 'demand': {}, 'shelfLevels': shelves,
             'gems': gem_catalog(read_table(read, 'ItemTemplate.tab'))}
-    for shop in SHOPS:
+    for shop in shops:
         scene = f'Scene/{shop}'
         build = json.loads(read(f'{scene}/buildConstData.json'))
-        for level, grid, coords in build_shop_maps(build):
-            key = f'{shop}-{level}'
-            data['maps'][key] = grid
-            data['coords'][key] = coords
-
         praise = {int(row['praiseLevel']): row for row in read_table(read, f'{scene}/sceneConstDataList.tab')
                   if row['praiseLevel'].isdigit()}
         customers = {int(row['PraiseLevel']): row for row in read_table(read, f'{scene}/customerConstData.tab')
                      if row['PraiseLevel'].isdigit()}
-        if not set(PRAISE_LEVELS) <= praise.keys() or not set(PRAISE_LEVELS) <= customers.keys():
+        levels = sorted(praise)
+        if not levels or levels != list(range(1, levels[-1] + 1)) or praise.keys() != customers.keys():
             raise ValueError(f'{shop} 店的口碑配置不完整')
+        for level, grid, coords in build_shop_maps(build, levels):
+            key = f'{shop}-{level}'
+            data['maps'][key] = grid
+            data['coords'][key] = coords
         counts = Counter()
         previous = None
-        for level in PRAISE_LEVELS:
+        for level in levels:
             row = customers[level]
             categories = (row['NeedGoods'] or npc[row['NpcTemplateID']]['NeedGoods']).split(',')
             count = int(row['Count'])
@@ -165,7 +183,7 @@ def build_data(read):
             entry['peak'] = demands_at_experience(profile, profile['threshold'] - 1)
             data['demand'][f'{shop}-{level}'] = entry
             previous = entry
-    challenges = read_challenges(read, npc)
+    challenges = read_challenges(read, npc, shops)
     if challenges:
         data['challenges'] = challenges
     return data
@@ -173,8 +191,8 @@ def build_data(read):
 
 def load_settings(path, output_dir=LOCAL_DATA_DIR):
     path, output_dir = Path(path), Path(output_dir)
-    with open_settings(path) as read:
-        data = build_data(read)
+    with open_settings(path) as (read, shops):
+        data = build_data(read, shops)
     output_dir.mkdir(parents=True, exist_ok=True)
     maps_file = output_dir / 'maps.json'
     previous_file = maps_path() if output_dir.resolve() == LOCAL_DATA_DIR else maps_file
